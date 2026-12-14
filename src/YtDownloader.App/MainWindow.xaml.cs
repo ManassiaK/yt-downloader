@@ -33,12 +33,24 @@ public partial class MainWindow : Window
     double _duration;
     bool _syncing;
     bool _busy;
+    AppSettings _settings = AppSettings.Load();
+    ToolPaths? _tools;
+    bool _selectingSignIn;
+    readonly Dictionary<string, Task<BitmapSource?>> _sheets = [];
+    int _previewVersion;
 
     public MainWindow()
     {
         InitializeComponent();
-        _folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader");
+        _folder = string.IsNullOrWhiteSpace(_settings.Folder)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader")
+            : _settings.Folder;
         FolderText.Text = _folder;
+        SignInBox.Items.Add(new ComboBoxItem { Content = "Not signed in", Tag = "" });
+        foreach (var browser in SignIn.Browsers)
+            SignInBox.Items.Add(new ComboBoxItem { Content = $"Use my {BrowserName(browser)} sign-in", Tag = browser });
+        SignInBox.Items.Add(new ComboBoxItem { Content = "Cookies file…", Tag = "file" });
+        SelectSignIn(_settings.SignIn);
         QualityList.ItemsSource = _qualities;
         PlaylistList.ItemsSource = _rows;
         QueueList.ItemsSource = _queue;
@@ -70,10 +82,8 @@ public partial class MainWindow : Window
         try
         {
             var status = new Progress<string>(text => ShowMessage(text));
-            var tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
-            _client = new YtDlpClient(tools);
-            _downloader = new Downloader(tools);
-            _recorder = new LiveRecorder(tools);
+            _tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
+            ApplyTools();
             ShowMessage("Paste a video or playlist link to start.");
         }
         catch (OperationCanceledException)
@@ -150,6 +160,8 @@ public partial class MainWindow : Window
     {
         _video = info;
         _playlist = null;
+        _sheets.Clear();
+        StartPreview.Source = EndPreview.Source = null;
         PlaylistPanel.Visibility = Visibility.Collapsed;
         VideoPanel.Visibility = Visibility.Visible;
         WholePlaylistButton.Visibility = offerPlaylist ? Visibility.Visible : Visibility.Collapsed;
@@ -295,6 +307,7 @@ public partial class MainWindow : Window
         foreach (var row in _qualities)
             row.Size = length > 0 ? "~" + SizeText(row.Option.EstimateBytes(length)) : "";
         CutPanel.IsEnabled = !IsWholeVideo;
+        UpdatePreviews();
         UpdateDownloadButton();
     }
 
@@ -588,6 +601,116 @@ public partial class MainWindow : Window
         {
             _folder = dialog.FolderName;
             FolderText.Text = _folder;
+            _settings = _settings with { Folder = _folder };
+            _settings.Save();
+        }
+    }
+
+    // ---- Sign-in ----
+
+    static string BrowserName(string browser) => char.ToUpperInvariant(browser[0]) + browser[1..];
+
+    void ApplyTools()
+    {
+        if (_tools is null) return;
+        var tools = _tools with { SignInChoice = _settings.SignIn };
+        _client = new YtDlpClient(tools);
+        _downloader = new Downloader(tools);
+        _recorder = new LiveRecorder(tools);
+    }
+
+    /// <summary>Shows the saved choice in the list without treating it as a new choice.</summary>
+    void SelectSignIn(string? choice)
+    {
+        _selectingSignIn = true;
+        var items = SignInBox.Items.Cast<ComboBoxItem>().ToList();
+        var fileItem = items[^1];
+        fileItem.Content = "Cookies file…";
+        if (string.IsNullOrWhiteSpace(choice))
+        {
+            SignInBox.SelectedItem = items[0];
+            SignInHint.Text = "Only needed for Premium quality, members-only or age-restricted videos.";
+        }
+        else if (items.FirstOrDefault(i => string.Equals((string)i.Tag, choice, StringComparison.OrdinalIgnoreCase)) is { } browser && browser != fileItem)
+        {
+            SignInBox.SelectedItem = browser;
+            string name = BrowserName((string)browser.Tag);
+            SignInHint.Text = $"Uses the YouTube account you're signed in to in {name}. No password is asked for or stored.";
+        }
+        else
+        {
+            fileItem.Content = "Cookies file: " + Path.GetFileName(choice);
+            SignInBox.SelectedItem = fileItem;
+            SignInHint.Text = File.Exists(choice) ? "Uses the sign-in saved in that file." : "That cookies file is missing. Pick it again.";
+        }
+        _selectingSignIn = false;
+    }
+
+    void SignIn_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_selectingSignIn || SignInBox.SelectedItem is not ComboBoxItem item) return;
+        string? choice = item.Tag as string;
+        if (choice == "file")
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Choose a cookies file exported from your browser",
+                Filter = "Cookies file (*.txt)|*.txt|All files|*.*",
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                SelectSignIn(_settings.SignIn);
+                return;
+            }
+            choice = dialog.FileName;
+        }
+        _settings = _settings with { SignIn = string.IsNullOrEmpty(choice) ? null : choice };
+        _settings.Save();
+        SelectSignIn(_settings.SignIn);
+        ApplyTools();
+    }
+
+    // ---- Frame previews ----
+
+    void UpdatePreviews()
+    {
+        var board = _video?.Storyboard;
+        bool show = board is not null && _duration > 1 && _video?.Live != LiveState.IsLive;
+        PreviewPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        if (!show) return;
+        int version = ++_previewVersion;
+        _ = ShowPreviewAsync(StartPreview, board!, StartSlider.Value, version);
+        _ = ShowPreviewAsync(EndPreview, board!, Math.Max(0, EndSlider.Value - 0.5), version);
+    }
+
+    async Task ShowPreviewAsync(Image target, YtDownloader.Core.Storyboard board, double seconds, int version)
+    {
+        if (board.Locate(seconds) is not { } tile) return;
+        if (!_sheets.TryGetValue(tile.SheetUrl, out var loading)) _sheets[tile.SheetUrl] = loading = LoadSheetAsync(tile.SheetUrl);
+        var sheet = await loading;
+        if (version != _previewVersion) return;
+        int x = tile.Column * board.TileWidth, y = tile.Row * board.TileHeight;
+        target.Source = sheet is null || x + board.TileWidth > sheet.PixelWidth || y + board.TileHeight > sheet.PixelHeight
+            ? null
+            : new CroppedBitmap(sheet, new Int32Rect(x, y, board.TileWidth, board.TileHeight));
+    }
+
+    static async Task<BitmapSource?> LoadSheetAsync(string url)
+    {
+        try
+        {
+            var bytes = await Http.GetByteArrayAsync(url);
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.StreamSource = new MemoryStream(bytes);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or NotSupportedException or IOException or ArgumentException)
+        {
+            return null;
         }
     }
 
@@ -671,6 +794,8 @@ public partial class MainWindow : Window
     static string Friendly(string message)
     {
         var text = message.Trim();
+        if (text.Contains("cookie", StringComparison.OrdinalIgnoreCase))
+            return "Couldn't read that browser's sign-in. Close the browser and try again, or choose Firefox or a cookies file under Sign in.";
         if (text.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)) text = text[6..].Trim();
         if (text.StartsWith('[') && text.IndexOf("] ", StringComparison.Ordinal) is var i and > 0) text = text[(i + 2)..];
         int colon = text.IndexOf(": ", StringComparison.Ordinal);

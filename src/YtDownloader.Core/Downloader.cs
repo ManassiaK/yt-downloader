@@ -10,7 +10,7 @@ public sealed class YtDlpClient(ToolPaths tools)
     {
         string[] args =
         [
-            "--js-runtimes", tools.JsRuntime, "--no-warnings", "--encoding", "utf-8",
+            .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8",
             "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist", "-J", url,
         ];
         var result = await ProcessRunner.RunAsync(tools.YtDlp, args, ct: ct);
@@ -59,13 +59,13 @@ public sealed class Downloader(ToolPaths tools)
             string format = merge
                 ? $"{q.Video!.Id}+{q.Audio!.Id}"
                 : string.Join(',', new[] { q.Video?.Id, q.Audio?.Id }.Where(id => id is not null));
-            var args = new List<string>
-            {
-                "--js-runtimes", tools.JsRuntime, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
+            List<string> args =
+            [
+                .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
                 "--newline", "--progress", "--progress-template", ProgressLine.Template,
                 "-N", "4", "-f", format,
                 "-o", Path.Combine(work, merge ? "merged.%(ext)s" : "%(format_id)s.%(ext)s"),
-            };
+            ];
             if (merge) { args.Add("--merge-output-format"); args.Add(q.Container); }
             args.Add(request.Info.Url);
 
@@ -111,7 +111,7 @@ public sealed class Downloader(ToolPaths tools)
         var q = request.Quality;
         string[] probeArgs =
         [
-            "--js-runtimes", tools.JsRuntime, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
+            .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
             "-f", string.Join(',', new[] { q.Video!.Id, q.Audio?.Id }.Where(id => id is not null)),
             "--print", "%(format_id)s\t%(url)s\t%(http_headers)j", request.Info.Url,
         ];

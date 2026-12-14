@@ -261,4 +261,68 @@ public class EngineTests
         Assert.Null(CutPlanner.ParseProgressSize("total_size=N/A"));
         Assert.Null(CutPlanner.ParseProgressSize("out_time_us=5000"));
     }
+
+    [Fact]
+    public void Preview_frames_are_read_and_located()
+    {
+        var json = """
+            {"id":"x","title":"t","formats":[
+              {"format_id":"sb1","format_note":"storyboard","vcodec":"none","acodec":"none","width":160,"height":90,"rows":5,"columns":5,"fps":0.2,
+               "fragments":[{"url":"https://img.example/small0.jpg","duration":125}]},
+              {"format_id":"sb0","format_note":"storyboard","vcodec":"none","acodec":"none","width":320,"height":180,"rows":3,"columns":3,"fps":0.2,
+               "fragments":[{"url":"https://img.example/M0.jpg","duration":45},{"url":"https://img.example/M1.jpg","duration":45},{"url":"https://img.example/M2.jpg","duration":10}]}
+            ]}
+            """;
+        var board = YtDlpJson.Parse(json).Video!.Storyboard!;
+        Assert.Equal(320, board.TileWidth);
+        Assert.Equal(3, board.Sheets.Count);
+
+        Assert.Equal(new StoryboardTile("https://img.example/M0.jpg", 0, 0), board.Locate(0));
+        Assert.Equal(new StoryboardTile("https://img.example/M0.jpg", 1, 1), board.Locate(21));
+        Assert.Equal(new StoryboardTile("https://img.example/M1.jpg", 2, 2), board.Locate(89.9));
+        // The last sheet holds only two frames; times past the end stay on its last frame.
+        Assert.Equal(new StoryboardTile("https://img.example/M2.jpg", 1, 0), board.Locate(99));
+        Assert.Equal(new StoryboardTile("https://img.example/M2.jpg", 1, 0), board.Locate(5000));
+    }
+
+    [Fact]
+    public void A_video_without_preview_frames_has_none()
+    {
+        Assert.Null(YtDlpJson.Parse("""{"id":"x","title":"t","formats":[{"format_id":"sb0","format_note":"storyboard","width":320,"height":180,"rows":3,"columns":3,"fps":0.2}]}""").Video!.Storyboard);
+    }
+
+    [Fact]
+    public void Sign_in_choice_becomes_yt_dlp_arguments()
+    {
+        Assert.Empty(SignIn.ToArgs(null));
+        Assert.Empty(SignIn.ToArgs(" "));
+        Assert.Equal(["--cookies-from-browser", "firefox"], SignIn.ToArgs("Firefox"));
+        Assert.Equal(["--cookies", @"C:\x\cookies.txt"], SignIn.ToArgs(@"C:\x\cookies.txt"));
+
+        var tools = new ToolPaths("yt-dlp", "ffmpeg", "ffprobe", "deno");
+        Assert.Equal(["--js-runtimes", "deno"], tools.YtDlpBase);
+        Assert.Equal(["--js-runtimes", "deno", "--cookies-from-browser", "edge"], (tools with { SignInChoice = "edge" }).YtDlpBase);
+
+        var live = LiveRecorder.BuildArgs("node", "https://x", QualityPreference.Best, LiveStart.Now, "w", "firefox");
+        Assert.Equal("firefox", live[Array.IndexOf(live, "--cookies-from-browser") + 1]);
+        Assert.Equal("https://x", live[^1]);
+    }
+
+    [Fact]
+    public void Settings_are_remembered_and_survive_a_damaged_file()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ytd-settings-" + Guid.NewGuid().ToString("N"), "settings.json");
+        try
+        {
+            Assert.Equal(new AppSettings(), AppSettings.Load(path));
+            new AppSettings(@"D:\Clips", "firefox").Save(path);
+            Assert.Equal(new AppSettings(@"D:\Clips", "firefox"), AppSettings.Load(path));
+            File.WriteAllText(path, "{ not json");
+            Assert.Equal(new AppSettings(), AppSettings.Load(path));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
 }

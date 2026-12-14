@@ -36,7 +36,7 @@ public sealed class LiveRecorder(ToolPaths tools)
             ProcessResult? result = null;
             try
             {
-                result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools.JsRuntime, info.Url, quality, start, work), ct: stop);
+                result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools.JsRuntime, info.Url, quality, start, work, tools.SignInChoice), ct: stop);
             }
             catch (OperationCanceledException)
             {
@@ -77,9 +77,10 @@ public sealed class LiveRecorder(ToolPaths tools)
         }
     }
 
-    public static string[] BuildArgs(string jsRuntime, string url, QualityPreference quality, LiveStart start, string workDirectory)
+    public static string[] BuildArgs(string jsRuntime, string url, QualityPreference quality, LiveStart start, string workDirectory, string? signIn = null)
     {
         var args = new List<string> { "--js-runtimes", jsRuntime, "--no-warnings", "--encoding", "utf-8", "--no-playlist", "-q" };
+        args.AddRange(SignIn.ToArgs(signIn));
         if (quality.Kind == QualityKind.MaxHeight) { args.Add("-S"); args.Add($"res:{quality.MaxHeight}"); }
         if (start == LiveStart.Beginning) args.Add("--live-from-start");
         args.AddRange(["-P", workDirectory, "-o", "rec.%(ext)s", url]);

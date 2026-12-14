@@ -4,8 +4,11 @@ using System.Text;
 namespace YtDownloader.Core;
 
 /// <summary>Where the helper programs live, and which JavaScript runtime yt-dlp should use.</summary>
-public sealed record ToolPaths(string YtDlp, string Ffmpeg, string Ffprobe, string JsRuntime = "node")
+public sealed record ToolPaths(string YtDlp, string Ffmpeg, string Ffprobe, string JsRuntime = "node", string? SignInChoice = null)
 {
+    /// <summary>The arguments every yt-dlp call starts with: the JavaScript runtime and any sign-in.</summary>
+    public string[] YtDlpBase => ["--js-runtimes", JsRuntime, .. SignIn.ToArgs(SignInChoice)];
+
     /// <summary>Finds yt-dlp in a "tools" folder beside the app or above it, else relies on PATH.</summary>
     public static ToolPaths Locate(string? startDirectory = null)
     {

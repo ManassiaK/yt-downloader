@@ -67,8 +67,9 @@ public static class CutPlanner
     public static bool ShouldFetchSlice(TimeRange? range, long wholeVideoBytes)
     {
         if (range is null || wholeVideoBytes <= 0) return false;
-        double sliceSeconds = range.Length / 1.3;
-        double fullSeconds = wholeVideoBytes / 15e6;
+        // Measured: a slice takes about its own playing time plus 20 seconds to get going.
+        double sliceSeconds = range.Length * 1.1 + 20;
+        double fullSeconds = wholeVideoBytes / 15e6 + 10;
         return sliceSeconds < fullSeconds;
     }
 

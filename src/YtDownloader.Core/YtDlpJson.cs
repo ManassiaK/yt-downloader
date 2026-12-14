@@ -17,13 +17,20 @@ public static class YtDlpJson
     static MediaInfo ParseVideo(JsonElement e)
     {
         var formats = new List<StreamFormat>();
+        Storyboard? storyboard = null;
         if (e.TryGetProperty("formats", out var fs) && fs.ValueKind == JsonValueKind.Array)
         {
             foreach (var f in fs.EnumerateArray())
             {
                 var vcodec = Codec(f, "vcodec");
                 var acodec = Codec(f, "acodec");
-                if (vcodec is null && acodec is null) continue;
+                if (vcodec is null && acodec is null)
+                {
+                    // Keep the sharpest set of preview frames.
+                    if (Str(f, "format_note") == "storyboard" && ParseStoryboard(f) is { } board
+                        && board.TileWidth > (storyboard?.TileWidth ?? 0)) storyboard = board;
+                    continue;
+                }
                 formats.Add(new StreamFormat(
                     Str(f, "format_id") ?? "",
                     Str(f, "ext") ?? "",
@@ -61,7 +68,24 @@ public static class YtDlpJson
             Str(e, "webpage_url") ?? Str(e, "original_url") ?? "",
             Str(e, "thumbnail"),
             chapters,
-            formats);
+            formats,
+            storyboard);
+    }
+
+    static Storyboard? ParseStoryboard(JsonElement f)
+    {
+        if (!f.TryGetProperty("fragments", out var fragments) || fragments.ValueKind != JsonValueKind.Array) return null;
+        var sheets = new List<StoryboardSheet>();
+        foreach (var fragment in fragments.EnumerateArray())
+        {
+            if (Str(fragment, "url") is string url && Num(fragment, "duration") is double duration)
+                sheets.Add(new StoryboardSheet(url, duration));
+        }
+        int width = (int)(Num(f, "width") ?? 0), height = (int)(Num(f, "height") ?? 0);
+        int rows = (int)(Num(f, "rows") ?? 0), columns = (int)(Num(f, "columns") ?? 0);
+        double fps = Num(f, "fps") ?? 0;
+        if (sheets.Count == 0 || width <= 0 || height <= 0 || rows <= 0 || columns <= 0 || fps <= 0) return null;
+        return new Storyboard(width, height, rows, columns, fps, sheets);
     }
 
     static PlaylistInfo ParsePlaylist(JsonElement e)

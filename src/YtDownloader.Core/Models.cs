@@ -55,7 +55,8 @@ public sealed record MediaInfo(
     string Url,
     string? Thumbnail,
     IReadOnlyList<Chapter> Chapters,
-    IReadOnlyList<StreamFormat> Formats);
+    IReadOnlyList<StreamFormat> Formats,
+    Storyboard? Storyboard = null);
 
 public sealed record PlaylistEntry(string Id, string Title, string Url, double? Duration);
 
