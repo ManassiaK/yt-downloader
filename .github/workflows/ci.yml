@@ -1,0 +1,18 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build YtDownloader.slnx -c Release
+      # Tests never call YouTube: it blocks GitHub's servers. They use saved yt-dlp output.
+      - run: dotnet test YtDownloader.slnx -c Release --no-build
