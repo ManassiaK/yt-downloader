@@ -17,6 +17,9 @@ public partial class MainWindow : Window
     static readonly HttpClient Http = new();
     YtDlpClient? _client;
     Downloader? _downloader;
+    LiveRecorder? _recorder;
+    bool _recording;
+    bool _closeWhenStopped;
     readonly ObservableCollection<QualityRow> _qualities = [];
     readonly ObservableCollection<PlaylistRow> _rows = [];
 
@@ -49,6 +52,9 @@ public partial class MainWindow : Window
         ];
         foreach (var (name, pref) in prefs) PlaylistQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         PlaylistQuality.SelectedIndex = 0;
+        foreach (var (name, pref) in prefs.Where(x => x.Pref.Kind is QualityKind.Best or QualityKind.MaxHeight))
+            LiveQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
+        LiveQuality.SelectedIndex = 0;
         Loaded += async (_, _) => await PrepareToolsAsync();
     }
 
@@ -64,6 +70,7 @@ public partial class MainWindow : Window
             var tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
             _client = new YtDlpClient(tools);
             _downloader = new Downloader(tools);
+            _recorder = new LiveRecorder(tools);
             ShowMessage("Paste a video or playlist link to start.");
         }
         catch (OperationCanceledException)
@@ -176,8 +183,16 @@ public partial class MainWindow : Window
         QualityList.SelectedIndex = _qualities.Count > 0 ? 0 : -1;
         RangeChanged();
 
-        if (info.Live is LiveState.IsLive or LiveState.Upcoming)
-            ShowMessage("This stream is live. Recording live streams isn't built yet; it can be downloaded once it ends.", error: true);
+        bool live = info.Live == LiveState.IsLive;
+        VodPanel.Visibility = live ? Visibility.Collapsed : Visibility.Visible;
+        LivePanel.Visibility = live ? Visibility.Visible : Visibility.Collapsed;
+        if (live)
+        {
+            SubText.Text = string.Join(" · ", new[] { info.Channel, "Live now" }.Where(x => !string.IsNullOrEmpty(x)));
+            ShowMessage("This stream is live. You can record it.");
+        }
+        else if (info.Live == LiveState.Upcoming)
+            ShowMessage("This stream hasn't started yet. Load the link again once it's live.", error: true);
         else if (_qualities.Count == 0)
             ShowMessage("No downloadable streams were found for this video.", error: true);
         else
@@ -310,16 +325,65 @@ public partial class MainWindow : Window
         }
         else
         {
-            bool live = _video?.Live is LiveState.IsLive or LiveState.Upcoming;
+            if (_video?.Live == LiveState.IsLive)
+            {
+                DownloadButton.Content = "Record";
+                DownloadButton.IsEnabled = !_busy && _recorder is not null;
+                return;
+            }
             DownloadButton.Content = _video is null || IsWholeVideo ? "Download video" : "Download section";
-            DownloadButton.IsEnabled = !_busy && _video is not null && !live && QualityList.SelectedItem is not null;
+            DownloadButton.IsEnabled = !_busy && _video is not null && _video.Live != LiveState.Upcoming && QualityList.SelectedItem is not null;
         }
     }
 
     void Download_Click(object sender, RoutedEventArgs e)
     {
         if (_playlist is not null) _ = DownloadPlaylistAsync();
+        else if (_video?.Live == LiveState.IsLive) _ = RecordAsync();
         else _ = DownloadVideoAsync();
+    }
+
+    async Task RecordAsync()
+    {
+        if (_video is null || _recorder is null) return;
+        var pref = (QualityPreference)((ComboBoxItem)LiveQuality.SelectedItem).Tag;
+        var start = LiveStartRadio.IsChecked == true ? LiveStart.Beginning : LiveStart.Now;
+
+        SetBusy(true, canCancel: true);
+        _recording = true;
+        CancelButton.Content = "Stop and save";
+        ShowButton.Visibility = Visibility.Collapsed;
+        Progress.IsIndeterminate = true;
+        StatusText.Text = "Starting the recording…";
+        var progress = new Progress<LiveProgress>(p =>
+        {
+            if (!_recording) return;
+            StatusText.Text = _cts!.IsCancellationRequested
+                ? "Stopping and saving…"
+                : $"Recording {Timecode.Format(p.Elapsed.TotalSeconds)} · {SizeText(p.Bytes)}";
+        });
+        try
+        {
+            _lastFile = await _recorder.RunAsync(_video, pref, start, _folder, progress, _cts!.Token);
+            _recording = false;
+            StatusText.Text = $"Saved {Path.GetFileName(_lastFile)}";
+            ShowButton.Visibility = Visibility.Visible;
+        }
+        catch (Exception ex) when (ex is ToolException or IOException or UnauthorizedAccessException)
+        {
+            _recording = false;
+            StatusText.Text = "";
+            ShowMessage(Friendly(ex.Message), error: true);
+        }
+        finally
+        {
+            _recording = false;
+            CancelButton.Content = "Cancel";
+            Progress.IsIndeterminate = false;
+            Progress.Value = 0;
+            SetBusy(false);
+            if (_closeWhenStopped) Close();
+        }
     }
 
     async Task DownloadVideoAsync()
@@ -440,7 +504,15 @@ public partial class MainWindow : Window
 
     }
 
-    void Cancel_Click(object sender, RoutedEventArgs e) => _cts?.Cancel();
+    void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        _cts?.Cancel();
+        if (_recording)
+        {
+            CancelButton.IsEnabled = false;
+            StatusText.Text = "Stopping and saving…";
+        }
+    }
 
     void Folder_Click(object sender, RoutedEventArgs e)
     {
@@ -463,6 +535,14 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(CancelEventArgs e)
     {
+        // Closing during a recording stops and saves it first, then closes.
+        if (_recording)
+        {
+            e.Cancel = true;
+            _closeWhenStopped = true;
+            Cancel_Click(this, new RoutedEventArgs());
+            return;
+        }
         _cts?.Cancel();
         base.OnClosing(e);
     }

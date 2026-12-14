@@ -187,4 +187,26 @@ public class EngineTests
     [InlineData("", 0)]
     [InlineData(null, 0)]
     public void Major_version_parses(string? text, int expected) => Assert.Equal(expected, ToolSetup.ParseMajor(text));
+
+    [Fact]
+    public void Live_arguments_follow_the_choices()
+    {
+        var now = LiveRecorder.BuildArgs("node", "https://x", QualityPreference.Best, LiveStart.Now, "w");
+        Assert.DoesNotContain("--live-from-start", now);
+        Assert.DoesNotContain("-S", now);
+        var start = LiveRecorder.BuildArgs("node", "https://x", new QualityPreference(QualityKind.MaxHeight, 720), LiveStart.Beginning, "w");
+        Assert.Contains("--live-from-start", start);
+        Assert.Equal("res:720", start[Array.IndexOf(start, "-S") + 1]);
+        Assert.Equal("https://x", start[^1]);
+    }
+
+    [Fact]
+    public void Remux_maps_every_recorded_stream()
+    {
+        var args = LiveRecorder.RemuxArgs(["v.part", "a.part"], "out.mkv");
+        Assert.Equal(2, args.Count(a => a == "-i"));
+        Assert.Equal(2, args.Count(a => a == "-map"));
+        Assert.Contains("copy", args);
+        Assert.Equal("out.mkv", args[^1]);
+    }
 }
