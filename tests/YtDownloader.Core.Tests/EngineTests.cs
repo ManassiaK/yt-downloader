@@ -209,4 +209,56 @@ public class EngineTests
         Assert.Contains("copy", args);
         Assert.Equal("out.mkv", args[^1]);
     }
+
+    [Fact]
+    public void Slice_fetch_is_only_used_when_it_beats_a_full_download()
+    {
+        // One minute out of an 8 GB video: the slice takes under a minute, the full download about nine.
+        Assert.True(CutPlanner.ShouldFetchSlice(new TimeRange(0, 60), 8_000_000_000));
+        // One minute out of a 400 MB video: the full download takes under half a minute.
+        Assert.False(CutPlanner.ShouldFetchSlice(new TimeRange(0, 60), 400_000_000));
+        // An hour out of an 8 GB video plays for longer than the full download takes.
+        Assert.False(CutPlanner.ShouldFetchSlice(new TimeRange(0, 3600), 8_000_000_000));
+        Assert.False(CutPlanner.ShouldFetchSlice(null, 8_000_000_000));
+        Assert.False(CutPlanner.ShouldFetchSlice(new TimeRange(0, 60), 0));
+    }
+
+    [Fact]
+    public void Slice_arguments_seek_before_reading_and_send_headers()
+    {
+        var headers = new Dictionary<string, string> { ["User-Agent"] = "UA", ["Accept"] = "x" };
+        var v = CutPlanner.SliceVideoArgs("https://v", headers, "vc.mkv", new TimeRange(300, 360));
+        Assert.Equal("User-Agent: UA\r\nAccept: x\r\n", v[Array.IndexOf(v, "-headers") + 1]);
+        Assert.True(Array.IndexOf(v, "-headers") < Array.IndexOf(v, "-i"));
+        Assert.True(Array.IndexOf(v, "-ss") < Array.IndexOf(v, "-i"));
+        Assert.Contains("-copyts", v);
+        Assert.Equal("360", v[Array.IndexOf(v, "-to") + 1]);
+
+        var a = CutPlanner.SliceAudioArgs("https://a", new Dictionary<string, string>(), "ac.mka", 299.933, 360);
+        Assert.DoesNotContain("-headers", a);
+        Assert.Equal("269.933", a[Array.IndexOf(a, "-ss") + 1]);
+        Assert.Equal("299.933", a[Array.LastIndexOf(a, "-ss") + 1]);
+        Assert.True(Array.LastIndexOf(a, "-ss") > Array.IndexOf(a, "-i"));
+        var early = CutPlanner.SliceAudioArgs("https://a", headers, "o", 10, 20);
+        Assert.Equal("0", early[Array.IndexOf(early, "-ss") + 1]);
+    }
+
+    [Fact]
+    public void Stream_addresses_are_read_per_format()
+    {
+        var output = "401\thttps://v.example/x?a=1\t{\"User-Agent\": \"UA\"}\r\n251\thttps://a.example/y\tnot json\nWARNING: noise\n";
+        var sources = Downloader.ParseSources(output);
+        Assert.Equal(2, sources.Count);
+        Assert.Equal("https://v.example/x?a=1", sources["401"].Url);
+        Assert.Equal("UA", sources["401"].Headers["User-Agent"]);
+        Assert.Empty(sources["251"].Headers);
+    }
+
+    [Fact]
+    public void Ffmpeg_progress_size_parses()
+    {
+        Assert.Equal(1048576, CutPlanner.ParseProgressSize("total_size=1048576"));
+        Assert.Null(CutPlanner.ParseProgressSize("total_size=N/A"));
+        Assert.Null(CutPlanner.ParseProgressSize("out_time_us=5000"));
+    }
 }

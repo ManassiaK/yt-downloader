@@ -38,6 +38,22 @@ public sealed class Downloader(ToolPaths tools)
             var final = FileNames.Unique(request.OutputDirectory, name, q.Container);
             double downloadShare = range is null ? 1.0 : 0.95;
 
+            // A short section of a long video: fetch only that slice. If that fails, fall through to the full download.
+            if (q.Video is not null && CutPlanner.ShouldFetchSlice(range, q.EstimateBytes(request.Info.Duration ?? 0)))
+            {
+                try
+                {
+                    await FetchSliceAsync(request, range!, work, final, progress, ct);
+                    progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
+                    return final;
+                }
+                catch (ToolException)
+                {
+                    foreach (var f in Directory.GetFiles(work)) File.Delete(f);
+                    if (File.Exists(final)) File.Delete(final);
+                }
+            }
+
             // Whole video with both streams: let yt-dlp join them. Otherwise fetch each stream as its own file.
             bool merge = range is null && q.Video is not null && q.Audio is not null;
             string format = merge
@@ -89,6 +105,89 @@ public sealed class Downloader(ToolPaths tools)
         }
     }
 
+    /// <summary>Asks yt-dlp for fresh stream addresses, then has ffmpeg read only the section from them.</summary>
+    async Task FetchSliceAsync(DownloadRequest request, TimeRange range, string work, string final, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        var q = request.Quality;
+        string[] probeArgs =
+        [
+            "--js-runtimes", tools.JsRuntime, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
+            "-f", string.Join(',', new[] { q.Video!.Id, q.Audio?.Id }.Where(id => id is not null)),
+            "--print", "%(format_id)s\t%(url)s\t%(http_headers)j", request.Info.Url,
+        ];
+        var probe = await ProcessRunner.RunAsync(tools.YtDlp, probeArgs, ct: ct);
+        if (probe.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
+        var sources = ParseSources(probe.StdOut);
+        if (!sources.TryGetValue(q.Video.Id, out var video)) throw new ToolException("The video stream's address wasn't returned.");
+        (string Url, IReadOnlyDictionary<string, string> Headers)? audio = null;
+        if (q.Audio is not null)
+        {
+            if (!sources.TryGetValue(q.Audio.Id, out var a)) throw new ToolException("The audio stream's address wasn't returned.");
+            audio = a;
+        }
+
+        long expected = Math.Max(1, (long)((q.Video.BitrateKbps ?? 0) * 125 * range.Length));
+        long lastBytes = 0;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        double lastTime = 0;
+        void OnLine(string line)
+        {
+            if (CutPlanner.ParseProgressSize(line) is not long bytes) return;
+            double now = clock.Elapsed.TotalSeconds;
+            double? speed = now - lastTime > 0.2 ? (bytes - lastBytes) / (now - lastTime) : null;
+            lastBytes = bytes;
+            lastTime = now;
+            double fraction = Math.Min(0.95, bytes / (double)expected * 0.95);
+            TimeSpan? eta = speed > 0 && expected > bytes ? TimeSpan.FromSeconds((expected - bytes) / speed.Value) : null;
+            progress?.Report(new DownloadProgress(DownloadStage.Downloading, fraction, speed, eta));
+        }
+
+        var cutVideo = audio is null ? final : Path.Combine(work, "cut-video.mkv");
+        double from = range.Start;
+        if (request.Cut == CutMode.Exact)
+        {
+            await Ffmpeg(CutPlanner.SliceExactVideoArgs(video.Url, video.Headers, cutVideo, range), ct, OnLine);
+        }
+        else
+        {
+            await Ffmpeg(CutPlanner.SliceVideoArgs(video.Url, video.Headers, cutVideo, range), ct, OnLine);
+            var start = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.StartTimeProbeArgs(cutVideo), ct: ct);
+            if (start.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(start.StdErr));
+            from = CutPlanner.ParseStartTime(start.StdOut, range.Start);
+        }
+        if (!File.Exists(cutVideo) || new FileInfo(cutVideo).Length == 0) throw new ToolException("The slice came back empty.");
+        if (audio is null) return;
+
+        progress?.Report(new DownloadProgress(DownloadStage.Cutting, 0.95));
+        var cutAudio = Path.Combine(work, "cut-audio.mka");
+        await Ffmpeg(CutPlanner.SliceAudioArgs(audio.Value.Url, audio.Value.Headers, cutAudio, from, range.End), ct);
+        await Ffmpeg(CutPlanner.MuxArgs(cutVideo, cutAudio, final), ct);
+    }
+
+    /// <summary>Reads "format id, address, headers as JSON" lines, separated by tabs.</summary>
+    public static Dictionary<string, (string Url, IReadOnlyDictionary<string, string> Headers)> ParseSources(string output)
+    {
+        var result = new Dictionary<string, (string, IReadOnlyDictionary<string, string>)>();
+        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split('\t');
+            if (parts.Length < 2 || !parts[1].StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
+            var headers = new Dictionary<string, string>();
+            if (parts.Length > 2)
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(parts[2]);
+                    foreach (var h in doc.RootElement.EnumerateObject())
+                        if (h.Value.ValueKind == System.Text.Json.JsonValueKind.String) headers[h.Name] = h.Value.GetString()!;
+                }
+                catch (System.Text.Json.JsonException) { }
+            }
+            result[parts[0]] = (parts[1], headers);
+        }
+        return result;
+    }
+
     async Task CutAsync(string? video, string? audio, TimeRange? range, CutMode mode, string work, string final, CancellationToken ct)
     {
         // No range: this is a single stream (audio only, or a video with no sound) that only needs repackaging.
@@ -121,9 +220,9 @@ public sealed class Downloader(ToolPaths tools)
         await Ffmpeg(CutPlanner.MuxArgs(cutVideo, cutAudio, final), ct);
     }
 
-    async Task Ffmpeg(string[] args, CancellationToken ct)
+    async Task Ffmpeg(string[] args, CancellationToken ct, Action<string>? onStdOutLine = null)
     {
-        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, ct: ct);
+        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, onStdOutLine, ct: ct);
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 
