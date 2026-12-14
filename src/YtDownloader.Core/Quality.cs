@@ -1,0 +1,101 @@
+namespace YtDownloader.Core;
+
+/// <summary>One row of the quality list: a video stream, an audio stream, or both.</summary>
+public sealed record QualityOption(string Label, string Detail, StreamFormat? Video, StreamFormat? Audio, string Container, bool IsCompatible)
+{
+    public bool IsAudioOnly => Video is null;
+
+    /// <summary>Estimated size of the given number of seconds, from the streams' bitrates.</summary>
+    public long EstimateBytes(double seconds)
+    {
+        double kbps = (Video?.BitrateKbps ?? 0) + (Audio?.BitrateKbps ?? 0);
+        return (long)(kbps * 1000 / 8 * seconds);
+    }
+}
+
+public enum QualityKind { Best, MaxHeight, Compatible, AudioOnly }
+
+/// <summary>A quality choice that can be applied to any video, used for playlists.</summary>
+public sealed record QualityPreference(QualityKind Kind, int MaxHeight = 0)
+{
+    public static readonly QualityPreference Best = new(QualityKind.Best);
+}
+
+public static class QualityCatalog
+{
+    /// <summary>Builds the quality list, best first, ending with a plays-everywhere row and audio only.</summary>
+    public static IReadOnlyList<QualityOption> Build(MediaInfo info)
+    {
+        var direct = info.Formats.Where(f => f.IsDirect).ToList();
+        var videos = direct.Where(f => f.HasVideo && !f.HasAudio && f.Height is not null).ToList();
+        // "-drc" streams are YouTube's volume-levelled copies, not the original sound.
+        var audios = direct.Where(f => f.HasAudio && !f.HasVideo && (f.AudioChannels ?? 2) <= 2
+            && !f.Id.Contains("drc", StringComparison.OrdinalIgnoreCase)).ToList();
+
+        var opus = BestAudio(audios, "Opus");
+        var aac = BestAudio(audios, "AAC");
+        var bestAudio = opus ?? aac;
+
+        var options = new List<QualityOption>();
+        foreach (var group in videos.GroupBy(v => v.Height!.Value).OrderByDescending(g => g.Key))
+        {
+            var v = group
+                .OrderByDescending(f => Math.Round(f.Fps ?? 0))
+                .ThenByDescending(f => f.IsHdr)
+                .ThenByDescending(f => CodecRank(f))
+                .ThenByDescending(f => f.BitrateKbps ?? 0)
+                .First();
+            options.Add(Make(options.Count == 0 ? "Best available" : Res(v), v, bestAudio, false));
+        }
+
+        var h264 = videos.Where(f => f.VideoCodecName == "H.264")
+            .OrderByDescending(f => f.Height).ThenByDescending(f => Math.Round(f.Fps ?? 0)).ThenByDescending(f => f.BitrateKbps ?? 0)
+            .FirstOrDefault();
+        if (h264 is not null && aac is not null)
+        {
+            var compat = Make($"{Res(h264)}, plays everywhere", h264, aac, true);
+            int at = options.FindIndex(o => o.Video!.Height < h264.Height);
+            options.Insert(at < 0 ? options.Count : at, compat);
+        }
+
+        if (bestAudio is not null)
+            options.Add(new QualityOption("Audio only", bestAudio.AudioCodecName, null, bestAudio, bestAudio.AudioCodecName == "Opus" ? "opus" : "m4a", false));
+
+        return options;
+    }
+
+    public static QualityOption Resolve(IReadOnlyList<QualityOption> options, QualityPreference pref)
+    {
+        if (options.Count == 0) throw new ToolException("This video has no downloadable streams.");
+        var videoRows = options.Where(o => !o.IsAudioOnly).ToList();
+        QualityOption? pick = pref.Kind switch
+        {
+            QualityKind.AudioOnly => options.FirstOrDefault(o => o.IsAudioOnly),
+            QualityKind.Compatible => options.FirstOrDefault(o => o.IsCompatible),
+            QualityKind.MaxHeight => videoRows.FirstOrDefault(o => !o.IsCompatible && o.Video!.Height <= pref.MaxHeight) ?? videoRows.LastOrDefault(),
+            _ => null,
+        };
+        return pick ?? options[0];
+    }
+
+    static QualityOption Make(string label, StreamFormat v, StreamFormat? a, bool compatible)
+    {
+        string detail = $"{Res(v)} · {v.VideoCodecName}" + (a is null ? "" : $" + {a.AudioCodecName}");
+        string container = v.VideoCodecName == "H.264" && (a is null || a.AudioCodecName == "AAC") ? "mp4" : "mkv";
+        return new QualityOption(label, detail, v, a, container, compatible);
+    }
+
+    static string Res(StreamFormat v)
+    {
+        int fps = (int)Math.Round(v.Fps ?? 0);
+        return $"{v.Height}p{(fps > 30 ? fps.ToString() : "")}{(v.IsHdr ? " HDR" : "")}";
+    }
+
+    static int CodecRank(StreamFormat f) => f.VideoCodecName switch { "AV1" => 3, "VP9" => 2, "HEVC" => 1, _ => 0 };
+
+    static StreamFormat? BestAudio(List<StreamFormat> audios, string codec) => audios
+        .Where(a => a.AudioCodecName == codec)
+        .OrderByDescending(a => a.LanguagePreference)
+        .ThenByDescending(a => a.BitrateKbps ?? 0)
+        .FirstOrDefault();
+}

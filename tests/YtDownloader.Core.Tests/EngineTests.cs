@@ -1,0 +1,173 @@
+using YtDownloader.Core;
+
+namespace YtDownloader.Core.Tests;
+
+public class EngineTests
+{
+    static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+    static MediaInfo Video() => YtDlpJson.Parse(Fixture("video.json")).Video!;
+
+    [Theory]
+    [InlineData("75", 75)]
+    [InlineData("12:30", 750)]
+    [InlineData("1:02:03", 3723)]
+    [InlineData("1:02:03.5", 3723.5)]
+    public void Timecode_parses(string text, double expected)
+    {
+        Assert.True(Timecode.TryParse(text, out var s));
+        Assert.Equal(expected, s, 3);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc")]
+    [InlineData("1:75")]
+    [InlineData("1:2:3:4")]
+    [InlineData("-5")]
+    public void Timecode_rejects(string text) => Assert.False(Timecode.TryParse(text, out _));
+
+    [Fact]
+    public void Timecode_formats() => Assert.Equal("1:02:03", Timecode.Format(3723.9));
+
+    [Fact]
+    public void Reads_video()
+    {
+        var v = Video();
+        Assert.Equal("aqz-KE-bpKQ", v.Id);
+        Assert.Equal(635, v.Duration);
+        Assert.Equal(LiveState.NotLive, v.Live);
+        Assert.Empty(v.Chapters);
+        var f = v.Formats.Single(x => x.Id == "401");
+        Assert.Equal(2160, f.Height);
+        Assert.Equal("AV1", f.VideoCodecName);
+        Assert.False(f.HasAudio);
+        Assert.True(f.IsDirect);
+        Assert.False(v.Formats.Single(x => x.Id == "628").IsDirect);
+    }
+
+    [Fact]
+    public void Reads_playlist()
+    {
+        var p = YtDlpJson.Parse(Fixture("playlist.json")).Playlist!;
+        Assert.Equal(4, p.Entries.Count);
+        Assert.All(p.Entries, e => Assert.StartsWith("https://www.youtube.com/watch?v=", e.Url));
+        Assert.True(p.Entries[0].Duration > 0);
+    }
+
+    [Fact]
+    public void Reads_chapters_and_live_state()
+    {
+        var json = """{"id":"x","title":"t","live_status":"is_live","chapters":[{"title":"Intro","start_time":0,"end_time":12.5}],"formats":[]}""";
+        var v = YtDlpJson.Parse(json).Video!;
+        Assert.Equal(LiveState.IsLive, v.Live);
+        Assert.Equal(new Chapter("Intro", 0, 12.5), v.Chapters.Single());
+    }
+
+    [Fact]
+    public void Quality_list_is_best_first()
+    {
+        var options = QualityCatalog.Build(Video());
+        var best = options[0];
+        Assert.Equal("Best available", best.Label);
+        Assert.Equal("401", best.Video!.Id);
+        Assert.Equal("251", best.Audio!.Id);
+        Assert.Equal("mkv", best.Container);
+        Assert.Equal("2160p60 · AV1 + Opus", best.Detail);
+
+        var compat = options.Single(o => o.IsCompatible);
+        Assert.Equal("299", compat.Video!.Id);
+        Assert.Equal("AAC", compat.Audio!.AudioCodecName);
+        Assert.Equal("mp4", compat.Container);
+
+        var audio = options[^1];
+        Assert.True(audio.IsAudioOnly);
+        Assert.Equal("opus", audio.Container);
+
+        var heights = options.Where(o => !o.IsAudioOnly).Select(o => o.Video!.Height!.Value).ToList();
+        Assert.Equal(heights.OrderByDescending(h => h), heights);
+    }
+
+    [Fact]
+    public void Quality_never_picks_surround_or_hls()
+    {
+        var options = QualityCatalog.Build(Video());
+        Assert.All(options, o => Assert.True((o.Audio?.AudioChannels ?? 2) <= 2));
+        Assert.All(options, o => Assert.True(o.Video?.IsDirect ?? true));
+    }
+
+    [Fact]
+    public void Size_estimate_follows_bitrate()
+    {
+        var best = QualityCatalog.Build(Video())[0];
+        long bytes = best.EstimateBytes(60);
+        Assert.InRange(bytes, 60_000_000, 75_000_000);
+    }
+
+    [Fact]
+    public void Preference_resolves()
+    {
+        var options = QualityCatalog.Build(Video());
+        Assert.Equal(2160, QualityCatalog.Resolve(options, QualityPreference.Best).Video!.Height);
+        var p1080 = QualityCatalog.Resolve(options, new QualityPreference(QualityKind.MaxHeight, 1080));
+        Assert.Equal(1080, p1080.Video!.Height);
+        Assert.False(p1080.IsCompatible);
+        Assert.Equal(144, QualityCatalog.Resolve(options, new QualityPreference(QualityKind.MaxHeight, 100)).Video!.Height);
+        Assert.True(QualityCatalog.Resolve(options, new QualityPreference(QualityKind.Compatible)).IsCompatible);
+        Assert.True(QualityCatalog.Resolve(options, new QualityPreference(QualityKind.AudioOnly)).IsAudioOnly);
+    }
+
+    [Fact]
+    public void Range_is_validated_and_clamped()
+    {
+        Assert.Equal(635, TimeRange.Create(600, 9999, 635).End);
+        Assert.Throws<ArgumentException>(() => TimeRange.Create(50, 50));
+        Assert.Throws<ArgumentException>(() => TimeRange.Create(-1, 50));
+        Assert.Throws<ArgumentException>(() => TimeRange.Create(700, 800, 635));
+    }
+
+    [Fact]
+    public void Progress_line_parses()
+    {
+        var p = ProgressLine.TryParse("YTDL|1048576|NA|4194304.0|524288.5|6")!;
+        Assert.Equal(1048576, p.Downloaded);
+        Assert.Equal(4194304, p.Total);
+        Assert.Equal(524288.5, p.Speed);
+        Assert.Equal(TimeSpan.FromSeconds(6), p.Eta);
+        Assert.Null(ProgressLine.TryParse("[download] something else"));
+        Assert.Null(ProgressLine.TryParse("YTDL|NA|NA|NA|NA|NA"));
+    }
+
+    [Fact]
+    public void File_name_is_safe()
+    {
+        Assert.Equal("a b c", FileNames.Build("a/b:c?", null));
+        Assert.Equal("video", FileNames.Build("???", null));
+        Assert.Equal("Clip [0.05.00-0.06.00]", FileNames.Build("Clip", new TimeRange(300, 360)));
+        Assert.True(FileNames.Build(new string('x', 300), null).Length <= 120);
+    }
+
+    [Fact]
+    public void Cut_start_is_read_back_with_a_safe_fallback()
+    {
+        Assert.Equal(296.6, CutPlanner.ParseStartTime("296.600000\r\n", 300), 6);
+        Assert.Equal(300, CutPlanner.ParseStartTime("", 300));
+        Assert.Equal(300, CutPlanner.ParseStartTime("N/A", 300));
+        Assert.Equal(300, CutPlanner.ParseStartTime("305.2", 300));
+    }
+
+    [Fact]
+    public void Lossless_cut_copies_video_and_trims_audio_exactly()
+    {
+        var v = CutPlanner.LosslessVideoArgs("v.mp4", "vc.mkv", new TimeRange(300, 360));
+        var a = CutPlanner.AudioArgs("a.webm", "ac.mka", 296.6, 360);
+        Assert.Equal("300", v[Array.IndexOf(v, "-ss") + 1]);
+        Assert.Equal("360", v[Array.IndexOf(v, "-to") + 1]);
+        Assert.Contains("-copyts", v);
+        Assert.Equal("296.6", a[Array.IndexOf(a, "-ss") + 1]);
+        Assert.Equal("63.4", a[Array.IndexOf(a, "-t") + 1]);
+        Assert.True(Array.IndexOf(v, "-ss") < Array.IndexOf(v, "-i"), "video seeks before reading");
+        Assert.True(Array.IndexOf(a, "-ss") > Array.IndexOf(a, "-i"), "audio trims exactly after reading");
+        Assert.Contains("copy", v);
+        Assert.DoesNotContain("libx264", v);
+    }
+}
