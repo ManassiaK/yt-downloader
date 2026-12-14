@@ -22,6 +22,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Grid>
@@ -172,7 +173,43 @@
             </ListBox>
         </Grid>
 
-        <StackPanel Grid.Row="3" Margin="0,12,0,0">
+        <Grid x:Name="QueuePanel" Grid.Row="3" Visibility="Collapsed" Margin="0,12,0,0">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="QueueTitle" Text="Queue" Foreground="#666" VerticalAlignment="Center" />
+                <Button x:Name="ClearFinishedButton" Grid.Column="1" Content="Clear finished" Padding="8,3" FontSize="12" Click="ClearFinished_Click" />
+                <Button x:Name="CancelAllButton" Grid.Column="2" Content="Cancel all" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="CancelAll_Click" />
+            </Grid>
+            <ListBox x:Name="QueueList" Grid.Row="1" MaxHeight="128" Margin="0,6,0,0" HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,1">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="170" />
+                                <ColumnDefinition Width="190" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding Detail}" Foreground="#666" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="2" Text="{Binding Status}" ToolTip="{Binding Status}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <Button Grid.Column="3" Content="{Binding ButtonText}" Tag="{Binding}" Padding="8,1" FontSize="12" MinWidth="64" Click="QueueRemove_Click" />
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+
+        <StackPanel Grid.Row="4" Margin="0,12,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />

@@ -72,3 +72,49 @@ public sealed class PlaylistRow(PlaylistEntry entry) : Observable
         return true;
     }
 }
+
+public enum QueueState { Waiting, Running, Done, Failed, Cancelled }
+
+/// <summary>One download waiting in, running in, or finished by the queue.</summary>
+public sealed class QueueItem : Observable
+{
+    static readonly Brush Normal = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
+
+    QueueState _state = QueueState.Waiting;
+    string _status = "Waiting";
+
+    public required string Title { get; init; }
+    public required string Detail { get; init; }
+    public required string Folder { get; init; }
+
+    /// <summary>Set for a single video whose details are already loaded.</summary>
+    public DownloadRequest? Request { get; init; }
+
+    /// <summary>Set for a playlist video: its details are read when its turn comes.</summary>
+    public string? Url { get; init; }
+    public QualityPreference? Preference { get; init; }
+    public TimeRange? Range { get; init; }
+
+    /// <summary>The playlist row this came from, kept in step with the queue's status.</summary>
+    public PlaylistRow? Mirror { get; init; }
+
+    public CancellationTokenSource? Cts { get; set; }
+    public string? OutputPath { get; set; }
+
+    public QueueState State => _state;
+    public string Status => _status;
+    public Brush StatusBrush => _state == QueueState.Failed ? PlaylistRow.ErrorBrush : Normal;
+    public string ButtonText => _state == QueueState.Running ? "Cancel" : "Remove";
+    public bool IsFinished => _state is QueueState.Done or QueueState.Failed or QueueState.Cancelled;
+
+    public void Set(QueueState state, string status)
+    {
+        _state = state;
+        _status = status;
+        Raise(nameof(State));
+        Raise(nameof(Status));
+        Raise(nameof(StatusBrush));
+        Raise(nameof(ButtonText));
+        Mirror?.SetStatus(status, state == QueueState.Failed);
+    }
+}
