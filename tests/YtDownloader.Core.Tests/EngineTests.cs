@@ -170,4 +170,21 @@ public class EngineTests
         Assert.Contains("copy", v);
         Assert.DoesNotContain("libx264", v);
     }
+
+    [Fact]
+    public void Checksum_is_found_by_file_name()
+    {
+        var a = new string('a', 64);
+        var b = new string('b', 64);
+        var sums = $"{a}  yt-dlp\n{b}  yt-dlp.exe\nshort  yt-dlp.exe\n";
+        Assert.Equal(b, ToolSetup.FindChecksum(sums, "yt-dlp.exe"));
+        Assert.Null(ToolSetup.FindChecksum(sums, "yt-dlp_macos"));
+    }
+
+    [Theory]
+    [InlineData("v24.19.0", 24)]
+    [InlineData("deno 2.3.1 (stable)", 2)]
+    [InlineData("", 0)]
+    [InlineData(null, 0)]
+    public void Major_version_parses(string? text, int expected) => Assert.Equal(expected, ToolSetup.ParseMajor(text));
 }

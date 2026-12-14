@@ -1,0 +1,32 @@
+name: Release
+
+# Push a tag like v0.1.0 to build the app and attach it to a GitHub Release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet test YtDownloader.slnx -c Release
+      - name: Publish a single self-contained exe
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v')
+          dotnet publish src/YtDownloader.App -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:DebugType=none -p:Version=$version -o publish
+          Compress-Archive -Path publish/* -DestinationPath "YtDownloader-${{ github.ref_name }}-win-x64.zip"
+      - name: Create the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" "YtDownloader-${{ github.ref_name }}-win-x64.zip" --title "${{ github.ref_name }}" --generate-notes

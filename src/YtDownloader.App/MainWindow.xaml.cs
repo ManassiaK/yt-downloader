@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -13,8 +14,9 @@ namespace YtDownloader.App;
 
 public partial class MainWindow : Window
 {
-    readonly YtDlpClient _client;
-    readonly Downloader _downloader;
+    static readonly HttpClient Http = new();
+    YtDlpClient? _client;
+    Downloader? _downloader;
     readonly ObservableCollection<QualityRow> _qualities = [];
     readonly ObservableCollection<PlaylistRow> _rows = [];
 
@@ -30,9 +32,6 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        var tools = ToolPaths.Locate();
-        _client = new YtDlpClient(tools);
-        _downloader = new Downloader(tools);
         _folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader");
         FolderText.Text = _folder;
         QualityList.ItemsSource = _qualities;
@@ -50,6 +49,36 @@ public partial class MainWindow : Window
         ];
         foreach (var (name, pref) in prefs) PlaylistQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         PlaylistQuality.SelectedIndex = 0;
+        Loaded += async (_, _) => await PrepareToolsAsync();
+    }
+
+    // ---- First-run setup ----
+
+    async Task PrepareToolsAsync()
+    {
+        SetBusy(true);
+        Progress.IsIndeterminate = true;
+        try
+        {
+            var status = new Progress<string>(text => ShowMessage(text));
+            var tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
+            _client = new YtDlpClient(tools);
+            _downloader = new Downloader(tools);
+            ShowMessage("Paste a video or playlist link to start.");
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is ToolException or IOException or UnauthorizedAccessException)
+        {
+            ShowMessage(ex.Message, error: true);
+        }
+        finally
+        {
+            Progress.IsIndeterminate = false;
+            SetBusy(false);
+            if (_client is null) LoadButton.IsEnabled = PasteButton.IsEnabled = false;
+        }
     }
 
     // ---- Loading a link ----
@@ -73,7 +102,7 @@ public partial class MainWindow : Window
     async Task LoadAsync(bool wholePlaylist)
     {
         var url = UrlBox.Text.Trim();
-        if (_busy) return;
+        if (_busy || _client is null) return;
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
         {
             ShowMessage("Enter a full link, starting with https://", error: true);
@@ -295,7 +324,7 @@ public partial class MainWindow : Window
 
     async Task DownloadVideoAsync()
     {
-        if (_video is null || QualityList.SelectedItem is not QualityRow quality) return;
+        if (_video is null || _downloader is null || QualityList.SelectedItem is not QualityRow quality) return;
         TimeRange? range = IsWholeVideo ? null : new TimeRange(StartSlider.Value, EndSlider.Value);
         var mode = ExactRadio.IsChecked == true ? CutMode.Exact : CutMode.Lossless;
         var request = new DownloadRequest(_video, quality.Option, range, mode, _folder);
@@ -335,7 +364,7 @@ public partial class MainWindow : Window
     async Task DownloadPlaylistAsync()
     {
         var chosen = _rows.Where(r => r.Selected).ToList();
-        if (chosen.Count == 0) return;
+        if (chosen.Count == 0 || _client is null || _downloader is null) return;
         var pref = (QualityPreference)((ComboBoxItem)PlaylistQuality.SelectedItem).Tag;
 
         var items = new List<BatchItem>();
