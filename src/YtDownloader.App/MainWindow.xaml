@@ -74,10 +74,10 @@
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
                     <TextBlock Text="Start" VerticalAlignment="Center" Foreground="#666" />
-                    <Slider x:Name="StartSlider" Grid.Column="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
+                    <Slider x:Name="StartSlider" Grid.Column="1" SmallChange="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
                     <TextBox x:Name="StartBox" Grid.Column="2" Margin="10,2,0,2" FontFamily="Consolas" LostFocus="RangeBox_LostFocus" KeyDown="RangeBox_KeyDown" />
                     <TextBlock Grid.Row="1" Text="End" VerticalAlignment="Center" Foreground="#666" />
-                    <Slider x:Name="EndSlider" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
+                    <Slider x:Name="EndSlider" Grid.Row="1" Grid.Column="1" SmallChange="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
                     <TextBox x:Name="EndBox" Grid.Row="1" Grid.Column="2" Margin="10,2,0,2" FontFamily="Consolas" LostFocus="RangeBox_LostFocus" KeyDown="RangeBox_KeyDown" />
                 </Grid>
                 <StackPanel x:Name="PreviewPanel" Orientation="Horizontal" Margin="44,8,0,0" Visibility="Collapsed"

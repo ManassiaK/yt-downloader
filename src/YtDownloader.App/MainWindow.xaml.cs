@@ -39,18 +39,22 @@ public partial class MainWindow : Window
     readonly Dictionary<string, Task<BitmapSource?>> _sheets = [];
     int _previewVersion;
     readonly List<TimeRange> _sections = [];
-    Mutex? _queueLock;
+    /// <summary>True while the start or end box holds something that isn't a usable time.</summary>
+    bool _badRange;
+    QueueSlot? _slot;
 
     public MainWindow()
     {
         InitializeComponent();
+        // On a small or strongly scaled screen the buttons at the bottom would be out of reach.
+        Height = Math.Max(MinHeight, Math.Min(Height, SystemParameters.WorkArea.Height));
         _folder = string.IsNullOrWhiteSpace(_settings.Folder)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader")
             : _settings.Folder;
         FolderText.Text = _folder;
         SignInBox.Items.Add(new ComboBoxItem { Content = "Not signed in", Tag = "" });
         foreach (var browser in SignIn.Browsers)
-            SignInBox.Items.Add(new ComboBoxItem { Content = $"Use my {BrowserName(browser)} sign-in", Tag = browser });
+            SignInBox.Items.Add(new ComboBoxItem { Content = $"Use my {SignIn.BrowserName(browser)} sign-in", Tag = browser });
         SignInBox.Items.Add(new ComboBoxItem { Content = "Cookies file…", Tag = "file" });
         SelectSignIn(_settings.SignIn);
         QualityList.ItemsSource = _qualities;
@@ -148,13 +152,13 @@ public partial class MainWindow : Window
             if (result.Playlist is { } playlist) ShowPlaylist(playlist);
             else ShowVideo(result.Video!, offerPlaylist: !wholePlaylist && url.Contains("list=", StringComparison.Ordinal));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_cts!.IsCancellationRequested)
         {
             ShowMessage("Cancelled.");
         }
-        catch (Exception ex) when (ex is ToolException or System.Text.Json.JsonException)
+        catch (Exception ex)
         {
-            ShowMessage(Friendly(ex.Message), error: true);
+            ShowMessage(Explain(ex), error: true);
         }
         finally
         {
@@ -188,13 +192,14 @@ public partial class MainWindow : Window
         {
             info.Channel,
             _duration > 0 ? Timecode.Format(_duration) : null,
-            top is null ? null : $"up to {top.Height}p",
+            top is null ? null : $"up to {top.Lines}p",
         }.Where(s => !string.IsNullOrEmpty(s)));
         try { Thumb.Source = new BitmapImage(new Uri($"https://i.ytimg.com/vi/{info.Id}/mqdefault.jpg")); }
         catch (UriFormatException) { Thumb.Source = null; }
 
         _syncing = true;
         StartSlider.Maximum = EndSlider.Maximum = Math.Max(_duration, 1);
+        StartSlider.LargeChange = EndSlider.LargeChange = Math.Max(1, Math.Round(_duration / 50));
         StartSlider.Value = 0;
         EndSlider.Value = _duration;
         _syncing = false;
@@ -218,7 +223,7 @@ public partial class MainWindow : Window
         if (live)
         {
             SubText.Text = string.Join(" · ", new[] { info.Channel, "Live now" }.Where(x => !string.IsNullOrEmpty(x)));
-            ShowMessage("This stream is live. You can record it.");
+            ShowMessage("This stream is live. You can record it or save a part that already aired.");
         }
         else if (info.Live == LiveState.Upcoming)
             ShowMessage("This stream hasn't started yet. Load the link again once it's live.", error: true);
@@ -259,7 +264,7 @@ public partial class MainWindow : Window
             _rows.Add(row);
         }
         ShowMessage(_rows.Count == 0
-            ? "This playlist has no videos."
+            ? playlist.ListsPlaylists ? "This page lists playlists, not videos. Open one of them and paste its link." : "This playlist has no videos."
             : "Tick the videos you want. Add a start and end to a row to download only that section.");
         UpdateSelectedCount();
     }
@@ -270,13 +275,12 @@ public partial class MainWindow : Window
     {
         if (_syncing) return;
         double start = StartSlider.Value, end = EndSlider.Value;
+        bool startMoved = ReferenceEquals(sender, StartSlider);
         double gap = Math.Min(1, _duration);
-        if (end - start < gap)
-        {
-            if (ReferenceEquals(sender, StartSlider)) start = Math.Max(0, end - gap);
-            else end = Math.Min(_duration, start + gap);
-        }
-        SetRange(Math.Round(start), ReferenceEquals(sender, EndSlider) || end < _duration ? Math.Round(end) : end);
+        // Only the slider that moved is rounded; the other can hold a precise time, such as a chapter's.
+        if (startMoved) start = Math.Min(RangeEdit.Snap(start, _duration), Math.Max(0, end - gap));
+        else end = Math.Max(RangeEdit.Snap(end, _duration), Math.Min(_duration, start + gap));
+        SetRange(start, end);
     }
 
     void RangeBox_KeyDown(object sender, KeyEventArgs e)
@@ -289,19 +293,30 @@ public partial class MainWindow : Window
     void ApplyRangeBoxes(bool startEdited)
     {
         if (_video is null) return;
-        bool ok = Timecode.TryParse(StartBox.Text, out var start) & Timecode.TryParse(EndBox.Text, out var end);
+        bool startOk = Timecode.TryParse(StartBox.Text, out var start), endOk = Timecode.TryParse(EndBox.Text, out var end);
         // The boxes show whole seconds; a box nobody changed keeps its precise value.
         if (StartBox.Text == Timecode.Format(StartSlider.Value)) start = StartSlider.Value;
         if (EndBox.Text == Timecode.Format(EndSlider.Value)) end = EndSlider.Value;
-        var range = ok ? RangeEdit.Apply(start, end, EndSlider.Value - StartSlider.Value, _duration, startEdited) : null;
+        var range = startOk && endOk ? RangeEdit.Apply(start, end, EndSlider.Value - StartSlider.Value, _duration, startEdited) : null;
         if (range is null)
         {
+            // What was typed stays, and Download waits: otherwise it would quietly use the previous times.
+            _badRange = true;
+            MarkBox(StartBox, !startOk || (endOk && startEdited));
+            MarkBox(EndBox, !endOk || (startOk && !startEdited));
             ShowMessage($"Enter times like 1:23:45 or 12:30, within the video's length of {Timecode.Format(_duration)}.", error: true);
-            RangeChanged();
+            AddSectionButton.IsEnabled = false;
+            UpdateDownloadButton();
             return;
         }
         if (MessageText.Tag is true) ShowMessage("");
         SetRange(range.Value.Start, range.Value.End);
+    }
+
+    static void MarkBox(TextBox box, bool wrong)
+    {
+        if (wrong) box.Foreground = box.BorderBrush = PlaylistRow.ErrorBrush;
+        else { box.ClearValue(ForegroundProperty); box.ClearValue(BorderBrushProperty); }
     }
 
     void SetRange(double start, double end)
@@ -318,16 +333,30 @@ public partial class MainWindow : Window
     void RangeChanged()
     {
         double start = StartSlider.Value, end = EndSlider.Value;
+        if (_badRange)
+        {
+            _badRange = false;
+            MarkBox(StartBox, false);
+            MarkBox(EndBox, false);
+            ShowMessage("");
+        }
         StartBox.Text = Timecode.Format(start);
         EndBox.Text = Timecode.Format(end);
         double length = Math.Max(0, end - start);
         LengthText.Text = _duration > 0 ? (IsWholeVideo ? "Whole video" : $"Selected {Timecode.Format(length)}") : "";
-        foreach (var row in _qualities)
-            row.Size = length > 0 ? "~" + SizeText(row.Option.EstimateBytes(length)) : "";
+        UpdateSizes();
         CutPanel.IsEnabled = !IsWholeVideo || _sections.Count > 0;
         AddSectionButton.IsEnabled = !IsWholeVideo;
         UpdatePreviews();
         UpdateDownloadButton();
+    }
+
+    /// <summary>Shows what a download would come to: all the collected sections, or else the selected range.</summary>
+    void UpdateSizes()
+    {
+        double length = _sections.Count > 0 ? _sections.Sum(s => s.Length) : Math.Max(0, EndSlider.Value - StartSlider.Value);
+        foreach (var row in _qualities)
+            row.Size = length > 0 ? "~" + SizeText(row.Option.EstimateBytes(length)) : "";
     }
 
     // ---- Playlist ----
@@ -362,6 +391,7 @@ public partial class MainWindow : Window
         {
             if (_video?.Live == LiveState.IsLive)
             {
+                UpdateLiveHint();
                 if (LiveSectionRadio.IsChecked == true)
                 {
                     DownloadButton.Content = "Download section";
@@ -379,7 +409,8 @@ public partial class MainWindow : Window
                 1 => "Download 1 section",
                 var n => $"Download {n} sections",
             };
-            DownloadButton.IsEnabled = !_busy && _video is not null && _video.Live != LiveState.Upcoming && QualityList.SelectedItem is not null;
+            DownloadButton.IsEnabled = !_busy && _video is not null && _video.Live != LiveState.Upcoming && QualityList.SelectedItem is not null
+                && (!_badRange || _sections.Count > 0);
         }
     }
 
@@ -412,16 +443,19 @@ public partial class MainWindow : Window
         });
         try
         {
-            _lastFile = await _recorder.RunAsync(_video, pref, start, _folder, progress, _cts!.Token);
+            var result = await _recorder.RunAsync(_video, pref, start, _folder, progress, _cts!.Token);
             _recording = false;
+            _lastFile = result.Path;
             StatusText.Text = $"Saved {Path.GetFileName(_lastFile)}";
             ShowButton.Visibility = Visibility.Visible;
+            if (result.Note is { } note)
+                ShowMessage($"The recording broke off early, so only the part until then is saved. The reason: {note}", error: true);
         }
-        catch (Exception ex) when (ex is ToolException or IOException or UnauthorizedAccessException)
+        catch (Exception ex)
         {
             _recording = false;
             StatusText.Text = "";
-            ShowMessage(Friendly(ex.Message), error: true);
+            ShowMessage(Explain(ex), error: true);
         }
         finally
         {
@@ -437,7 +471,7 @@ public partial class MainWindow : Window
     // ---- Queue ----
 
     static string RangeText(TimeRange? range) =>
-        range is null ? "Whole video" : $"{Timecode.Format(range.Start)} to {Timecode.Format(range.End)}";
+        range is null ? "Whole video" : $"{Timecode.Format(range.Start)} to {(range.End >= TimeRange.OpenEnd ? "the end" : Timecode.Format(range.End))}";
 
     void EnqueueVideo()
     {
@@ -462,13 +496,12 @@ public partial class MainWindow : Window
     void EnqueueLiveSection()
     {
         if (_video is null) return;
-        if (!Timecode.TryParse(LiveFromBox.Text, out var from) || !Timecode.TryParse(LiveToBox.Text, out var to) || from - to < 1)
+        var (aired, problem) = AiredRange.Read(LiveFromBox.Text, LiveToBox.Text, DateTimeOffset.Now);
+        if (aired is null)
         {
-            ShowMessage("Enter how long ago the part started and ended, like 0:05:00 and 0:02:00. The first must be longer ago.", error: true);
+            ShowMessage(problem!, error: true);
             return;
         }
-        var now = DateTimeOffset.Now;
-        var aired = new AiredRange(now.AddSeconds(-from), now.AddSeconds(-to));
         var choice = (ComboBoxItem)LiveQuality.SelectedItem;
         Enqueue([new QueueItem
         {
@@ -505,6 +538,7 @@ public partial class MainWindow : Window
         }
         SectionsHint.Text = _sections.Count > 0 ? "Only the sections listed here are downloaded." : "";
         CutPanel.IsEnabled = !IsWholeVideo || _sections.Count > 0;
+        UpdateSizes();
         UpdateDownloadButton();
     }
 
@@ -512,12 +546,14 @@ public partial class MainWindow : Window
 
     void LiveChoice_Checked(object sender, RoutedEventArgs e)
     {
-        if (!IsInitialized) return;
-        LiveHint.Text = LiveSectionRadio.IsChecked == true
-            ? "The part goes into the queue like any other download. It may start and end a few seconds wide, and nothing is re-encoded."
-            : "Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding.";
-        UpdateDownloadButton();
+        if (IsInitialized) UpdateDownloadButton();
     }
+
+    void UpdateLiveHint() => LiveHint.Text = LiveSectionRadio.IsChecked == true
+        ? "The part goes into the queue like any other download. It may start and end a few seconds wide, and nothing is re-encoded."
+        : _queueRunning
+            ? "Recording has to wait until the queue is finished. To record now, press Cancel all in the queue first."
+            : "Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding.";
 
     void LiveBox_GotFocus(object sender, RoutedEventArgs e) => LiveSectionRadio.IsChecked = true;
 
@@ -526,20 +562,14 @@ public partial class MainWindow : Window
     void SaveQueue()
     {
         // While closing, the file already holds what was unfinished; cancelled rows must not replace it.
-        if (_queueLock is null || _closeWhenStopped) return;
-        QueueStore.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job));
+        if (_slot is null || _closeWhenStopped) return;
+        _slot.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job));
     }
 
     void RestoreQueue()
     {
-        if (_queueLock is not null) return;
-        // Only one open window looks after the saved queue, so nothing is downloaded twice.
-        var queueLock = new Mutex(false, "YtDownloader.Queue");
-        bool mine;
-        try { mine = queueLock.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
-        if (!mine) { queueLock.Dispose(); return; }
-        _queueLock = queueLock;
-        var saved = QueueStore.Load();
+        if (_slot is not null) return;
+        (_slot, var saved) = QueueSlot.Open();
         if (saved.Count == 0) return;
         Enqueue(saved.Select(job => new QueueItem { Job = job }).ToList());
         ShowMessage(saved.Count == 1 ? "Continuing 1 download from last time." : $"Continuing {saved.Count} downloads from last time.");
@@ -572,9 +602,10 @@ public partial class MainWindow : Window
         PlaylistRow? bad = null;
         foreach (var row in chosen)
         {
-            if (!row.TryGetRange(out var range))
+            var (range, problem) = row.ReadRange();
+            if (problem is not null)
             {
-                row.SetStatus("Check the start and end", failed: true);
+                row.SetStatus(problem, failed: true);
                 bad ??= row;
                 continue;
             }
@@ -589,7 +620,7 @@ public partial class MainWindow : Window
         if (bad is not null)
         {
             PlaylistList.ScrollIntoView(bad);
-            ShowMessage("Some rows have times that can't be read. Use 1:23:45 or 12:30, with the end after the start.", error: true);
+            ShowMessage("Some rows have times that can't be used. The Status column says what to correct.", error: true);
             return;
         }
         foreach (var item in items) item.Mirror!.SetStatus("Waiting");
@@ -642,12 +673,7 @@ public partial class MainWindow : Window
                         {
                             item.Set(QueueState.Running, "Reading…");
                             var probe = await _client.ProbeAsync(job.Url, wholePlaylist: false, token);
-                            var info = probe.Video ?? throw new ToolException("This link isn't a single video.");
-                            var quality = QualityCatalog.Resolve(QualityCatalog.Build(info), job.Quality);
-                            var range = job.Range is null ? null : TimeRange.Create(job.Range.Start, job.Range.End, info.Duration);
-                            var subtitles = SubtitleTrack.Find(info, job.Subtitles);
-                            if (subtitles is null && job.Subtitles is not null) note = "this video has no subtitles";
-                            request = new DownloadRequest(info, quality, range, job.Cut, job.Folder, subtitles);
+                            (request, note) = DownloadRequest.From(job, probe.Video ?? throw new ToolException("This link isn't a single video."));
                         }
                         var result = await _downloader.RunAsync(request, progress, token);
                         item.OutputPath = result.Path;
@@ -658,17 +684,14 @@ public partial class MainWindow : Window
                     StatusText.Text = $"Saved {Path.GetFileName(item.OutputPath)}";
                     ShowButton.Visibility = Visibility.Visible;
                 }
-                catch (OperationCanceledException)
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
                     item.Set(QueueState.Cancelled, "Cancelled");
                 }
-                catch (DirectoryNotFoundException)
+                catch (Exception ex)
                 {
-                    item.Set(QueueState.Failed, "Can't reach the save folder");
-                }
-                catch (Exception ex) when (ex is ToolException or ArgumentException or IOException or UnauthorizedAccessException)
-                {
-                    item.Set(QueueState.Failed, Friendly(ex.Message));
+                    // Whatever went wrong, only this download fails; the rest of the queue goes on.
+                    item.Set(QueueState.Failed, Explain(ex));
                 }
                 finally
                 {
@@ -762,8 +785,6 @@ public partial class MainWindow : Window
 
     // ---- Sign-in ----
 
-    static string BrowserName(string browser) => char.ToUpperInvariant(browser[0]) + browser[1..];
-
     ToolPaths? ToolsWithSignIn => _tools is null ? null : _tools with { SignInChoice = _settings.SignIn };
 
     void ApplyTools()
@@ -789,8 +810,10 @@ public partial class MainWindow : Window
         else if (items.FirstOrDefault(i => string.Equals((string)i.Tag, choice, StringComparison.OrdinalIgnoreCase)) is { } browser && browser != fileItem)
         {
             SignInBox.SelectedItem = browser;
-            string name = BrowserName((string)browser.Tag);
-            SignInHint.Text = $"Uses the YouTube account you're signed in to in {name}. No password is asked for or stored.";
+            string name = SignIn.BrowserName(choice);
+            SignInHint.Text = SignIn.IsChromium(choice)
+                ? $"Windows often blocks reading {name}'s sign-in. If it doesn't work, use Firefox or a cookies file."
+                : $"Uses the YouTube account you're signed in to in {name}. No password is asked for or stored.";
         }
         else
         {
@@ -954,16 +977,13 @@ public partial class MainWindow : Window
     static string SizeText(long bytes) =>
         bytes >= 1_000_000_000 ? $"{bytes / 1e9:0.0} GB" : $"{Math.Max(1, bytes / 1e6):0} MB";
 
-    /// <summary>Strips yt-dlp's prefixes so the message reads as a sentence.</summary>
-    static string Friendly(string message)
+    /// <summary>Says what went wrong in terms of what the user can do about it.</summary>
+    string Explain(Exception ex) => ex switch
     {
-        var text = message.Trim();
-        if (text.Contains("cookie", StringComparison.OrdinalIgnoreCase))
-            return "Couldn't read that browser's sign-in. Close the browser and try again, or choose Firefox or a cookies file under Sign in.";
-        if (text.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)) text = text[6..].Trim();
-        if (text.StartsWith('[') && text.IndexOf("] ", StringComparison.Ordinal) is var i and > 0) text = text[(i + 2)..];
-        int colon = text.IndexOf(": ", StringComparison.Ordinal);
-        if (colon is > 0 and <= 12 && !text[..colon].Contains(' ')) text = text[(colon + 2)..];
-        return text.Length > 220 ? text[..220] + "…" : text;
-    }
+        DirectoryNotFoundException => "Can't reach the save folder",
+        OperationCanceledException => "There was no answer in time. Check your connection and try again.",
+        System.Text.Json.JsonException => "YouTube's answer couldn't be read. Try again.",
+        ToolException or ArgumentException or IOException or UnauthorizedAccessException => ErrorText.Friendly(ex.Message, _settings.SignIn),
+        _ => $"Something unexpected went wrong: {ex.Message}",
+    };
 }

@@ -36,7 +36,9 @@ public sealed class PlaylistRow(PlaylistEntry entry) : Observable
     public static readonly Brush ErrorBrush = new SolidColorBrush(Color.FromRgb(0xB3, 0x26, 0x1E));
 
     bool _selected;
-    string _start = "", _end = "", _status = "";
+    string _start = "", _end = "";
+    // A stream can have ended by the time the queue reaches it, so these can still be ticked.
+    string _status = entry.Live switch { LiveState.IsLive => "Live now", LiveState.Upcoming => "Not started yet", _ => "" };
     bool _failed;
 
     public PlaylistEntry Entry { get; } = entry;
@@ -55,22 +57,8 @@ public sealed class PlaylistRow(PlaylistEntry entry) : Observable
         Raise(nameof(StatusBrush));
     }
 
-    /// <summary>
-    /// Reads the row's section. Empty boxes mean the whole video; one empty box means
-    /// "from the beginning" or "to the end". Returns false when a box can't be read.
-    /// </summary>
-    public bool TryGetRange(out TimeRange? range)
-    {
-        range = null;
-        bool hasStart = !string.IsNullOrWhiteSpace(Start), hasEnd = !string.IsNullOrWhiteSpace(End);
-        if (!hasStart && !hasEnd) return true;
-        double start = 0, end = Entry.Duration ?? 360000;
-        if (hasStart && !Timecode.TryParse(Start, out start)) return false;
-        if (hasEnd && !Timecode.TryParse(End, out end)) return false;
-        if (end - start < 0.1) return false;
-        range = new TimeRange(start, end);
-        return true;
-    }
+    /// <summary>Reads the row's section. No range and no problem means the whole video.</summary>
+    public (TimeRange? Range, string? Problem) ReadRange() => TimeRange.Read(Start, End, Entry.Duration);
 }
 
 public enum QueueState { Waiting, Running, Done, Failed, Cancelled }

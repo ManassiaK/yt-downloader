@@ -44,7 +44,8 @@ public static class YtDlpJson
                     Str(f, "protocol") ?? "",
                     Str(f, "dynamic_range"),
                     (int?)Num(f, "audio_channels"),
-                    (int)(Num(f, "language_preference") ?? -1)));
+                    (int)(Num(f, "language_preference") ?? -1),
+                    IsPremium: Num(f, "source_preference") >= 90 || (Str(f, "format_note")?.Contains("Premium") ?? false)));
             }
         }
 
@@ -118,19 +119,28 @@ public static class YtDlpJson
     static PlaylistInfo ParsePlaylist(JsonElement e)
     {
         var entries = new List<PlaylistEntry>();
-        if (e.TryGetProperty("entries", out var es) && es.ValueKind == JsonValueKind.Array)
+        var seen = new HashSet<string>();
+        bool listsPlaylists = false;
+        void Add(JsonElement list, bool nested)
         {
+            if (!list.TryGetProperty("entries", out var es) || es.ValueKind != JsonValueKind.Array) return;
             foreach (var x in es.EnumerateArray())
             {
                 if (x.ValueKind != JsonValueKind.Object) continue;
+                // A channel's own link holds its Videos, Live and Shorts tabs, each with videos inside.
+                if (Str(x, "_type") == "playlist") { Add(x, nested: true); continue; }
                 var id = Str(x, "id") ?? "";
                 var url = Str(x, "url") ?? Str(x, "webpage_url");
                 if (url is null) continue;
-                entries.Add(new PlaylistEntry(id, Str(x, "title") ?? id, url, Num(x, "duration")));
+                if (Str(x, "ie_key") == "YoutubeTab") { listsPlaylists = true; continue; }
+                // The same video can be on two tabs; a playlist may repeat one on purpose.
+                if (!seen.Add(url) && nested) continue;
+                entries.Add(new PlaylistEntry(id, Str(x, "title") ?? id, url, Num(x, "duration"), Live(Str(x, "live_status"))));
             }
         }
+        Add(e, nested: false);
         var pid = Str(e, "id") ?? "";
-        return new PlaylistInfo(pid, Str(e, "title") ?? pid, Str(e, "channel") ?? Str(e, "uploader"), entries);
+        return new PlaylistInfo(pid, Str(e, "title") ?? pid, Str(e, "channel") ?? Str(e, "uploader"), entries, listsPlaylists);
     }
 
     static LiveState Live(string? status) => status switch

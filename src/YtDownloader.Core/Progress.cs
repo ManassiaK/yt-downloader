@@ -38,19 +38,31 @@ public static class FileNames
     {
         var invalid = Path.GetInvalidFileNameChars();
         var clean = new string(title.Select(c => invalid.Contains(c) ? ' ' : c).ToArray());
-        clean = string.Join(' ', clean.Split(' ', StringSplitOptions.RemoveEmptyEntries)).TrimEnd('.');
-        if (clean.Length > 120) clean = clean[..120].TrimEnd();
+        clean = string.Join(' ', clean.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        // An emoji takes two characters; half of one makes a name that can't be found again.
+        if (clean.Length > 120) clean = clean[..(char.IsHighSurrogate(clean[119]) ? 119 : 120)];
+        clean = clean.TrimEnd('.', ' ');
         if (clean.Length == 0) clean = "video";
         if (range is not null)
             clean += $" [{Timecode.Format(range.Start).Replace(':', '.')}-{Timecode.Format(range.End).Replace(':', '.')}]";
         return clean;
     }
 
-    /// <summary>Returns the path, or the same name with " (2)", " (3)"... if it's taken.</summary>
-    public static string Unique(string directory, string name, string ext)
+    /// <summary>
+    /// Moves a finished file, and its subtitles if it has any, into the save folder. Both get the same
+    /// name, with " (2)", " (3)"... when either is taken, so no earlier download is overwritten.
+    /// </summary>
+    public static string Publish(string directory, string name, string built, string? subtitles = null)
     {
-        var path = Path.Combine(directory, $"{name}.{ext}");
-        for (int i = 2; File.Exists(path); i++) path = Path.Combine(directory, $"{name} ({i}).{ext}");
-        return path;
+        for (int i = 1; ; i++)
+        {
+            var path = Path.Combine(directory, (i == 1 ? name : $"{name} ({i})") + Path.GetExtension(built));
+            var subtitlePath = Path.ChangeExtension(path, ".srt");
+            if (File.Exists(path) || (subtitles is not null && File.Exists(subtitlePath))) continue;
+            try { File.Move(built, path); }
+            catch (IOException) when (File.Exists(path)) { continue; } // Another window took the name just now.
+            if (subtitles is not null) File.Move(subtitles, subtitlePath, overwrite: true);
+            return path;
+        }
     }
 }

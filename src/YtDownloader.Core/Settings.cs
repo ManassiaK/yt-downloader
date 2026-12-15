@@ -46,11 +46,21 @@ public static class SignIn
 {
     public static readonly string[] Browsers = ["firefox", "chrome", "edge", "brave", "opera", "vivaldi"];
 
+    static bool IsBrowser(string? choice) => choice is not null && Browsers.Contains(choice, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>True when the saved choice is a cookies file rather than a browser.</summary>
+    public static bool IsFile(string? choice) => !string.IsNullOrWhiteSpace(choice) && !IsBrowser(choice);
+
+    /// <summary>Chrome and its relatives lock their cookies on Windows, which often keeps yt-dlp out. Firefox doesn't.</summary>
+    public static bool IsChromium(string choice) => IsBrowser(choice) && !choice.Equals("firefox", StringComparison.OrdinalIgnoreCase);
+
+    public static string BrowserName(string browser) => char.ToUpperInvariant(browser[0]) + browser[1..].ToLowerInvariant();
+
     /// <summary>Turns the saved choice (a browser name, a cookies file path, or nothing) into yt-dlp arguments.</summary>
     public static string[] ToArgs(string? choice)
     {
         if (string.IsNullOrWhiteSpace(choice)) return [];
-        if (Browsers.Contains(choice, StringComparer.OrdinalIgnoreCase)) return ["--cookies-from-browser", choice.ToLowerInvariant()];
+        if (IsBrowser(choice)) return ["--cookies-from-browser", choice.ToLowerInvariant()];
         return ["--cookies", choice];
     }
 }

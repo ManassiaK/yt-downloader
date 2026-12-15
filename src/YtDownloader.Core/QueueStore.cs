@@ -33,10 +33,16 @@ public static class QueueStore
         try
         {
             path ??= DefaultPath;
+            var list = items.ToList();
+            if (list.Count == 0)
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             // Written beside the old file first, so a crash midway can't lose the queue.
             var temp = path + ".new";
-            File.WriteAllText(temp, JsonSerializer.Serialize(items.ToList()));
+            File.WriteAllText(temp, JsonSerializer.Serialize(list));
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

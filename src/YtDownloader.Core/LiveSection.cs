@@ -4,7 +4,19 @@ using System.Globalization;
 namespace YtDownloader.Core;
 
 /// <summary>A stretch of a live stream by the clock, so it stays the same stretch while waiting in the queue.</summary>
-public sealed record AiredRange(DateTimeOffset From, DateTimeOffset To);
+public sealed record AiredRange(DateTimeOffset From, DateTimeOffset To)
+{
+    public const int MaxHours = 120;
+
+    /// <summary>Reads "how long ago" boxes. The problem says what to correct, or is null.</summary>
+    public static (AiredRange? Range, string? Problem) Read(string? fromText, string? toText, DateTimeOffset now)
+    {
+        if (!Timecode.TryParse(fromText, out var from) || !Timecode.TryParse(toText, out var to) || from - to < 1)
+            return (null, "Enter how long ago the part started and ended, like 0:05:00 and 0:02:00. The first must be longer ago.");
+        if (from > MaxHours * 3600) return (null, $"YouTube keeps at most the last {MaxHours} hours of a stream.");
+        return (new AiredRange(now.AddSeconds(-from), now.AddSeconds(-to)), null);
+    }
+}
 
 /// <summary>
 /// Saves a part of a live stream that already aired. yt-dlp can't cut a live stream, but YouTube
@@ -17,69 +29,61 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
     public async Task<string> RunAsync(string url, string title, QualityPreference quality, AiredRange aired, string outputDirectory,
         IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
-        Directory.CreateDirectory(outputDirectory);
-        var work = Path.Combine(outputDirectory, ".partial-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(work);
-        try
+        await using var work = await WorkFolder.CreateAsync(outputDirectory);
+        progress?.Report(new DownloadProgress(DownloadStage.Starting));
+        string[] fromStart = ["--live-from-start"];
+        var info = (await new YtDlpClient(tools).ProbeAsync(url, ct: ct, extraArgs: fromStart)).Video;
+        if (info?.Live != LiveState.IsLive)
+            throw new ToolException("This stream has ended. Load its link again to get a section of the finished video.");
+        var option = QualityCatalog.Resolve(QualityCatalog.Build(info), quality);
+        var ids = new[] { option.Video?.Id, option.Audio?.Id }.OfType<string>().ToList();
+        var sources = await StreamSources.GetAsync(tools, url, ids, ct, fromStart);
+
+        // Both streams use the same numbering, so one set of numbers keeps them in step.
+        Head? head = null;
+        foreach (var id in ids)
         {
-            progress?.Report(new DownloadProgress(DownloadStage.Starting));
-            string[] fromStart = ["--live-from-start"];
-            var info = (await new YtDlpClient(tools).ProbeAsync(url, ct: ct, extraArgs: fromStart)).Video;
-            if (info?.Live != LiveState.IsLive)
-                throw new ToolException("This stream has ended. Load its link again to get a section of the finished video.");
-            var option = QualityCatalog.Resolve(QualityCatalog.Build(info), quality);
-            var ids = new[] { option.Video?.Id, option.Audio?.Id }.OfType<string>().ToList();
-            var sources = await StreamSources.GetAsync(tools, url, ids, ct, fromStart);
+            if (!sources.TryGetValue(id, out var s)) throw new ToolException("The stream's address wasn't returned.");
+            var h = await ReadHeadAsync(s.Url, s.Headers, ct);
+            if (head is null || h.Number < head.Number) head = h;
+        }
+        var (first, last) = Pieces(head!, DateTimeOffset.UtcNow, aired);
 
-            // Both streams use the same numbering, so one set of numbers keeps them in step.
-            Head? head = null;
-            foreach (var id in ids)
+        int total = (last - first + 1) * ids.Count, done = 0;
+        long bytes = 0;
+        var clock = Stopwatch.StartNew();
+        var files = new List<string>();
+        foreach (var id in ids)
+        {
+            var file = work.PathOf($"{id}.mp4");
+            files.Add(file);
+            await using var output = File.Create(file);
+            var (address, headers) = sources[id];
+            for (int at = first; at <= last; at += Parallel)
             {
-                if (!sources.TryGetValue(id, out var s)) throw new ToolException("The stream's address wasn't returned.");
-                var h = await ReadHeadAsync(s.Url, s.Headers, ct);
-                if (head is null || h.Number < head.Number) head = h;
-            }
-            var (first, last) = Pieces(head!, DateTimeOffset.UtcNow, aired);
-
-            int total = (last - first + 1) * ids.Count, done = 0;
-            long bytes = 0;
-            var clock = Stopwatch.StartNew();
-            var files = new List<string>();
-            foreach (var id in ids)
-            {
-                var file = Path.Combine(work, $"{id}.mp4");
-                files.Add(file);
-                await using var output = File.Create(file);
-                var (address, headers) = sources[id];
-                for (int at = first; at <= last; at += Parallel)
+                var batch = Enumerable.Range(at, Math.Min(Parallel, last - at + 1))
+                    .Select(n => FetchAsync(PieceUrl(address, n), headers, ct)).ToList();
+                foreach (var piece in await Task.WhenAll(batch))
                 {
-                    var batch = Enumerable.Range(at, Math.Min(Parallel, last - at + 1))
-                        .Select(n => FetchAsync(PieceUrl(address, n), headers, ct)).ToList();
-                    foreach (var piece in await Task.WhenAll(batch))
-                    {
-                        await output.WriteAsync(piece, ct);
-                        bytes += piece.Length;
-                        done++;
-                    }
-                    double elapsed = clock.Elapsed.TotalSeconds;
-                    progress?.Report(new DownloadProgress(DownloadStage.Downloading, done * 0.95 / total, bytes / Math.Max(0.1, elapsed),
-                        TimeSpan.FromSeconds(elapsed / done * (total - done))));
+                    await output.WriteAsync(piece, ct);
+                    bytes += piece.Length;
+                    done++;
                 }
+                double elapsed = clock.Elapsed.TotalSeconds;
+                progress?.Report(new DownloadProgress(DownloadStage.Downloading, done * 0.95 / total, bytes / Math.Max(0.1, elapsed),
+                    TimeSpan.FromSeconds(elapsed / done * (total - done))));
             }
+        }
 
-            progress?.Report(new DownloadProgress(DownloadStage.Cutting, 0.95));
-            string clockText = $"[{aired.From.LocalDateTime:HH.mm.ss}-{aired.To.LocalDateTime:HH.mm.ss}]";
-            var final = FileNames.Unique(outputDirectory, $"{FileNames.Build(title, null)} {clockText}", option.Container);
-            var mux = files.Count == 2 ? CutPlanner.MuxArgs(files[0], files[1], final) : LiveRecorder.RemuxArgs(files, final);
-            var result = await ProcessRunner.RunAsync(tools.Ffmpeg, mux, ct: ct);
-            if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
-            progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
-            return final;
-        }
-        finally
-        {
-            await WorkFolder.DeleteAsync(work);
-        }
+        progress?.Report(new DownloadProgress(DownloadStage.Cutting, 0.95));
+        string clockText = $"[{aired.From.LocalDateTime:HH.mm.ss}-{aired.To.LocalDateTime:HH.mm.ss}]";
+        var built = work.PathOf("finished." + option.Container);
+        var mux = files.Count == 2 ? CutPlanner.MuxArgs(files[0], files[1], built) : LiveRecorder.RemuxArgs(files, built);
+        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, mux, ct: ct);
+        if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
+        var final = FileNames.Publish(outputDirectory, $"{FileNames.Build(title, null)} {clockText}", built);
+        progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
+        return final;
     }
 
     /// <summary>The newest piece of a stream: its number, and the stream time in seconds at which it begins.</summary>
@@ -105,7 +109,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
     public static string PieceUrl(string address, int number) =>
         address.Contains('?') ? $"{address}&sq={number}" : $"{address.TrimEnd('/')}/sq/{number}";
 
-    async Task<Head> ReadHeadAsync(string address, IReadOnlyDictionary<string, string> headers, CancellationToken ct)
+    internal async Task<Head> ReadHeadAsync(string address, IReadOnlyDictionary<string, string> headers, CancellationToken ct)
     {
         try
         {
@@ -117,7 +121,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
             if (Value("X-Head-Seqnum") is double number)
                 return new Head((int)number, (Value("X-Head-Time-Millis") ?? 0) / 1000);
         }
-        catch (HttpRequestException) { }
+        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested)) { } // No connection, or no answer in time.
         throw new ToolException("YouTube didn't say how far back this stream goes. Try again.");
     }
 

@@ -18,8 +18,12 @@ public sealed record StreamFormat(
     string Protocol,
     string? DynamicRange,
     int? AudioChannels,
-    int LanguagePreference)
+    int LanguagePreference,
+    bool IsPremium = false)
 {
+    /// <summary>What "1080p" counts: the height of a wide video, the width of an upright one such as a Short.</summary>
+    public int? Lines => Width is int w && Height is int h ? Math.Min(w, h) : Height;
+
     public bool HasVideo => VideoCodec is not null;
     public bool HasAudio => AudioCodec is not null;
     public bool IsHdr => DynamicRange is not null && !DynamicRange.Equals("SDR", StringComparison.OrdinalIgnoreCase);
@@ -78,11 +82,16 @@ public static class RangeEdit
         }
         return end - start < 0.1 ? null : (start, end);
     }
+
+    /// <summary>A slider moves in whole seconds, except that its far end is the video's real end.</summary>
+    public static double Snap(double value, double duration) =>
+        value >= duration - 0.5 ? duration : Math.Round(value, MidpointRounding.AwayFromZero);
 }
 
-public sealed record PlaylistEntry(string Id, string Title, string Url, double? Duration);
+public sealed record PlaylistEntry(string Id, string Title, string Url, double? Duration, LiveState Live = LiveState.NotLive);
 
-public sealed record PlaylistInfo(string Id, string Title, string? Channel, IReadOnlyList<PlaylistEntry> Entries);
+/// <param name="ListsPlaylists">True for a page of playlists, such as a channel's Playlists tab. Those are left out of Entries.</param>
+public sealed record PlaylistInfo(string Id, string Title, string? Channel, IReadOnlyList<PlaylistEntry> Entries, bool ListsPlaylists = false);
 
 /// <summary>What a pasted link turned out to be: exactly one of Video or Playlist is set.</summary>
 public sealed record ProbeResult(MediaInfo? Video, PlaylistInfo? Playlist);
@@ -90,14 +99,38 @@ public sealed record ProbeResult(MediaInfo? Video, PlaylistInfo? Playlist);
 /// <summary>A section of a video, in seconds from its start.</summary>
 public sealed record TimeRange(double Start, double End)
 {
+    /// <summary>An end that means "to the end of the video", used while its exact length isn't known.</summary>
+    public const double OpenEnd = 360000;
+
     public double Length => End - Start;
 
     public static TimeRange Create(double start, double end, double? duration = null)
     {
         if (start < 0) throw new ArgumentException("Start can't be negative.");
-        if (duration is double d && end > d) end = d;
+        if (duration is double d)
+        {
+            if (start >= d) throw new ArgumentException($"The start is past the end of the video, which is {Timecode.Format(d)} long.");
+            end = Math.Min(end, d);
+        }
         if (end - start < 0.1) throw new ArgumentException("End must be after start.");
         return new TimeRange(start, end);
+    }
+
+    /// <summary>
+    /// Reads a typed section. An empty box means the beginning or the end; two empty boxes mean the
+    /// whole video, which gives no range. The problem says what to correct, or is null.
+    /// </summary>
+    public static (TimeRange? Range, string? Problem) Read(string? startText, string? endText, double? duration)
+    {
+        bool hasStart = !string.IsNullOrWhiteSpace(startText), hasEnd = !string.IsNullOrWhiteSpace(endText);
+        if (!hasStart && !hasEnd) return (null, null);
+        double start = 0, end = OpenEnd;
+        if (hasStart && !Timecode.TryParse(startText, out start)) return (null, "Can't read the start");
+        if (hasEnd && !Timecode.TryParse(endText, out end)) return (null, "Can't read the end");
+        if (duration is double d && start >= d) return (null, "Start is too late");
+        if (end - start < 0.1) return (null, "End is before start");
+        // Near the very end the listed length, which is in whole seconds, is too coarse to cut by.
+        return (new TimeRange(start, duration is double all && end >= all ? OpenEnd : end), null);
     }
 }
 

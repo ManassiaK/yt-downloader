@@ -87,7 +87,9 @@ public static class ProcessRunner
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            // It may have ended by itself just now, or part of it may refuse to; either way this is a cancel.
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException or NotSupportedException) { }
             throw;
         }
         return new ProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
@@ -99,25 +101,5 @@ public static class ProcessRunner
         var lines = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var error = lines.LastOrDefault(l => l.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)) ?? lines.LastOrDefault();
         return error ?? "The tool failed without a message.";
-    }
-}
-
-static class WorkFolder
-{
-    /// <summary>Deletes a working folder, retrying while programs that were just ended let go of their files.</summary>
-    public static async Task DeleteAsync(string path)
-    {
-        for (int attempt = 0; attempt < 20; attempt++)
-        {
-            try
-            {
-                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                await Task.Delay(250);
-            }
-        }
     }
 }

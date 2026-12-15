@@ -37,11 +37,13 @@ public static class QualityCatalog
         var bestAudio = opus ?? aac;
 
         var options = new List<QualityOption>();
-        foreach (var group in videos.GroupBy(v => v.Height!.Value).OrderByDescending(g => g.Key))
+        foreach (var group in videos.GroupBy(v => v.Lines!.Value).OrderByDescending(g => g.Key))
         {
             var v = group
                 .OrderByDescending(f => Math.Round(f.Fps ?? 0))
                 .ThenByDescending(f => f.IsHdr)
+                // Premium is the same size at a higher bitrate, so it beats a newer codec.
+                .ThenByDescending(f => f.IsPremium)
                 .ThenByDescending(f => CodecRank(f))
                 .ThenByDescending(f => f.BitrateKbps ?? 0)
                 .First();
@@ -49,12 +51,12 @@ public static class QualityCatalog
         }
 
         var h264 = videos.Where(f => f.VideoCodecName == "H.264")
-            .OrderByDescending(f => f.Height).ThenByDescending(f => Math.Round(f.Fps ?? 0)).ThenByDescending(f => f.BitrateKbps ?? 0)
+            .OrderByDescending(f => f.Lines).ThenByDescending(f => Math.Round(f.Fps ?? 0)).ThenByDescending(f => f.BitrateKbps ?? 0)
             .FirstOrDefault();
         if (h264 is not null && aac is not null)
         {
             var compat = Make($"{Res(h264)}, plays everywhere", h264, aac, true);
-            int at = options.FindIndex(o => o.Video!.Height < h264.Height);
+            int at = options.FindIndex(o => o.Video!.Lines < h264.Lines);
             options.Insert(at < 0 ? options.Count : at, compat);
         }
 
@@ -68,7 +70,7 @@ public static class QualityCatalog
     public static QualityPreference PreferenceFor(QualityOption option) =>
         option.IsAudioOnly ? new(QualityKind.AudioOnly)
         : option.IsCompatible ? new(QualityKind.Compatible)
-        : new(QualityKind.MaxHeight, option.Video!.Height ?? 0);
+        : new(QualityKind.MaxHeight, option.Video!.Lines ?? 0);
 
     public static QualityOption Resolve(IReadOnlyList<QualityOption> options, QualityPreference pref)
     {
@@ -78,7 +80,7 @@ public static class QualityCatalog
         {
             QualityKind.AudioOnly => options.FirstOrDefault(o => o.IsAudioOnly),
             QualityKind.Compatible => options.FirstOrDefault(o => o.IsCompatible),
-            QualityKind.MaxHeight => videoRows.FirstOrDefault(o => !o.IsCompatible && o.Video!.Height <= pref.MaxHeight) ?? videoRows.LastOrDefault(),
+            QualityKind.MaxHeight => videoRows.FirstOrDefault(o => !o.IsCompatible && o.Video!.Lines <= pref.MaxHeight) ?? videoRows.LastOrDefault(),
             _ => null,
         };
         return pick ?? options[0];
@@ -94,7 +96,7 @@ public static class QualityCatalog
     static string Res(StreamFormat v)
     {
         int fps = (int)Math.Round(v.Fps ?? 0);
-        return $"{v.Height}p{(fps > 30 ? fps.ToString() : "")}{(v.IsHdr ? " HDR" : "")}";
+        return $"{v.Lines}p{(fps > 30 ? fps.ToString() : "")}{(v.IsHdr ? " HDR" : "")}{(v.IsPremium ? " Premium" : "")}";
     }
 
     static int CodecRank(StreamFormat f) => f.VideoCodecName switch { "AV1" => 3, "VP9" => 2, "HEVC" => 1, _ => 0 };

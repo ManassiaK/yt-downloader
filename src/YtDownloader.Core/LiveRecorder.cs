@@ -19,61 +19,59 @@ public sealed record LiveProgress(TimeSpan Elapsed, long Bytes);
 public sealed class LiveRecorder(ToolPaths tools)
 {
     /// <summary>Records until the stream ends or <paramref name="stop"/> is signalled, then returns the saved file.</summary>
-    public async Task<string> RunAsync(
+    public async Task<DownloadResult> RunAsync(
         MediaInfo info, QualityPreference quality, LiveStart start, string outputDirectory,
         IProgress<LiveProgress>? progress = null, CancellationToken stop = default)
     {
-        Directory.CreateDirectory(outputDirectory);
-        var work = Path.Combine(outputDirectory, ".partial-" + Guid.NewGuid().ToString("N")[..8]);
-        Directory.CreateDirectory(work);
-        bool keepWork = false;
+        await using var folder = await WorkFolder.CreateAsync(outputDirectory);
+        var work = folder.FullName;
+        var clock = Stopwatch.StartNew();
+        using var pollStop = new CancellationTokenSource();
+        var poll = PollAsync(work, clock, progress, pollStop.Token);
+
+        ProcessResult? result = null;
         try
         {
-            var clock = Stopwatch.StartNew();
-            using var pollStop = new CancellationTokenSource();
-            var poll = PollAsync(work, clock, progress, pollStop.Token);
-
-            ProcessResult? result = null;
-            try
-            {
-                result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools, info.Url, quality, start, work), ct: stop);
-            }
-            catch (OperationCanceledException)
-            {
-                // Stopped by the user: give the ended processes a moment to release their files.
-                await Task.Delay(800, CancellationToken.None);
-            }
-            pollStop.Cancel();
-            await poll;
-
-            var names = Directory.GetFiles(work, "rec.*").Where(f => new FileInfo(f).Length > 0).Select(f => Path.GetFileName(f)!);
-            // Largest first, so the video stream comes before the audio in the saved file.
-            var inputs = PickInputs(names).Select(n => Path.Combine(work, n)).OrderByDescending(f => new FileInfo(f).Length).ToList();
-            if (inputs.Count == 0)
-            {
-                throw new ToolException(result is { ExitCode: not 0 }
-                    ? ProcessRunner.LastErrorLine(result.StdErr)
-                    : "Nothing was recorded.");
-            }
-
-            var final = FileNames.Unique(outputDirectory, FileNames.Build(info.Title, null), "mkv");
-            var remux = await ProcessRunner.RunAsync(tools.Ffmpeg, RemuxArgs(inputs, final), ct: CancellationToken.None);
-            if (remux.ExitCode != 0 || !File.Exists(final))
-            {
-                // Keep the raw recording rather than lose it.
-                keepWork = true;
-                throw new ToolException($"The recording couldn't be repackaged. Its raw files are kept in {work}");
-            }
-            return final;
+            result = await YtDlpRunner.RunAsync(tools, BuildArgs(tools, info.Url, quality, start, work), ct: stop);
+        }
+        catch (OperationCanceledException)
+        {
+            // Stopped by the user: give the ended processes a moment to release their files.
+            await Task.Delay(800, CancellationToken.None);
         }
         finally
         {
-            if (!keepWork)
-            {
-                await WorkFolder.DeleteAsync(work);
-            }
+            pollStop.Cancel();
+            await poll;
         }
+
+        var names = Directory.GetFiles(work, "rec.*").Where(f => new FileInfo(f).Length > 0).Select(f => Path.GetFileName(f)!);
+        // Largest first, so the video stream comes before the audio in the saved file.
+        var inputs = PickInputs(names).Select(n => Path.Combine(work, n)).OrderByDescending(f => new FileInfo(f).Length).ToList();
+        if (inputs.Count == 0)
+        {
+            throw new ToolException(result is { ExitCode: not 0 }
+                ? ProcessRunner.LastErrorLine(result.StdErr)
+                : "Nothing was recorded.");
+        }
+
+        var built = folder.PathOf("finished.mkv");
+        var remux = await ProcessRunner.RunAsync(tools.Ffmpeg, RemuxArgs(inputs, built), ct: CancellationToken.None);
+        if (remux.ExitCode != 0 || !File.Exists(built))
+        {
+            // Keep the raw recording rather than lose it.
+            folder.Keep = true;
+            throw new ToolException($"The recording couldn't be repackaged. Its raw files are kept in {work}");
+        }
+        return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built), NoteFor(result));
     }
+
+    /// <summary>
+    /// What to tell the user about a recording that was saved although yt-dlp failed partway.
+    /// A null result means the user stopped it, which is the normal way to finish.
+    /// </summary>
+    public static string? NoteFor(ProcessResult? result) =>
+        result is { ExitCode: not 0 } ? ErrorText.Friendly(ProcessRunner.LastErrorLine(result.StdErr)) : null;
 
     /// <summary>
     /// Chooses what to save from yt-dlp's output files. A joined file holds everything; otherwise
