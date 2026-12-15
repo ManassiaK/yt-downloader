@@ -36,7 +36,7 @@ public sealed class LiveRecorder(ToolPaths tools)
             ProcessResult? result = null;
             try
             {
-                result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools.JsRuntime, info.Url, quality, start, work, tools.SignInChoice), ct: stop);
+                result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools, info.Url, quality, start, work), ct: stop);
             }
             catch (OperationCanceledException)
             {
@@ -46,11 +46,9 @@ public sealed class LiveRecorder(ToolPaths tools)
             pollStop.Cancel();
             await poll;
 
-            var files = Directory.GetFiles(work, "rec.*").Where(f => !f.EndsWith(".ytdl")).ToList();
-            var finished = files.Where(f => !f.EndsWith(".part")).ToList();
-            var parts = files.Where(f => f.EndsWith(".part") && new FileInfo(f).Length > 0).ToList();
+            var names = Directory.GetFiles(work, "rec.*").Where(f => new FileInfo(f).Length > 0).Select(f => Path.GetFileName(f)!);
             // Largest first, so the video stream comes before the audio in the saved file.
-            var inputs = (finished.Count > 0 ? finished : parts).OrderByDescending(f => new FileInfo(f).Length).ToList();
+            var inputs = PickInputs(names).Select(n => Path.Combine(work, n)).OrderByDescending(f => new FileInfo(f).Length).ToList();
             if (inputs.Count == 0)
             {
                 throw new ToolException(result is { ExitCode: not 0 }
@@ -72,15 +70,27 @@ public sealed class LiveRecorder(ToolPaths tools)
         {
             if (!keepWork)
             {
-                try { Directory.Delete(work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                await WorkFolder.DeleteAsync(work);
             }
         }
     }
 
-    public static string[] BuildArgs(string jsRuntime, string url, QualityPreference quality, LiveStart start, string workDirectory, string? signIn = null)
+    /// <summary>
+    /// Chooses what to save from yt-dlp's output files. A joined file holds everything; otherwise
+    /// each stream's own file is used, finished or not, so that no stream is left out.
+    /// </summary>
+    public static IReadOnlyList<string> PickInputs(IEnumerable<string> names)
     {
-        var args = new List<string> { "--js-runtimes", jsRuntime, "--no-warnings", "--encoding", "utf-8", "--no-playlist", "-q" };
-        args.AddRange(SignIn.ToArgs(signIn));
+        var usable = names.Where(n => !n.EndsWith(".ytdl") && !n.Contains("-Frag") && !n.StartsWith("rec.temp.")).ToList();
+        var finished = usable.Where(n => !n.EndsWith(".part")).ToList();
+        var joined = finished.Where(n => n.Split('.').Length == 2).ToList();
+        if (joined.Count > 0) return joined;
+        return [.. finished, .. usable.Where(n => n.EndsWith(".part") && !finished.Contains(n[..^5]))];
+    }
+
+    public static string[] BuildArgs(ToolPaths tools, string url, QualityPreference quality, LiveStart start, string workDirectory)
+    {
+        var args = new List<string>(tools.YtDlpBase) { "--no-warnings", "--encoding", "utf-8", "--no-playlist", "-q" };
         if (quality.Kind == QualityKind.MaxHeight) { args.Add("-S"); args.Add($"res:{quality.MaxHeight}"); }
         if (start == LiveStart.Beginning) args.Add("--live-from-start");
         args.AddRange(["-P", workDirectory, "-o", "rec.%(ext)s", url]);

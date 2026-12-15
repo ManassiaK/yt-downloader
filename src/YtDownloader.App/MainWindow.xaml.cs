@@ -267,23 +267,27 @@ public partial class MainWindow : Window
 
     void RangeBox_KeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter) ApplyRangeBoxes();
+        if (e.Key == Key.Enter) ApplyRangeBoxes(ReferenceEquals(sender, StartBox));
     }
 
-    void RangeBox_LostFocus(object sender, RoutedEventArgs e) => ApplyRangeBoxes();
+    void RangeBox_LostFocus(object sender, RoutedEventArgs e) => ApplyRangeBoxes(ReferenceEquals(sender, StartBox));
 
-    void ApplyRangeBoxes()
+    void ApplyRangeBoxes(bool startEdited)
     {
         if (_video is null) return;
         bool ok = Timecode.TryParse(StartBox.Text, out var start) & Timecode.TryParse(EndBox.Text, out var end);
-        if (!ok || end - start < 0.1 || start >= _duration)
+        // The boxes show whole seconds; a box nobody changed keeps its precise value.
+        if (StartBox.Text == Timecode.Format(StartSlider.Value)) start = StartSlider.Value;
+        if (EndBox.Text == Timecode.Format(EndSlider.Value)) end = EndSlider.Value;
+        var range = ok ? RangeEdit.Apply(start, end, EndSlider.Value - StartSlider.Value, _duration, startEdited) : null;
+        if (range is null)
         {
-            ShowMessage("Enter times like 1:23:45 or 12:30, with the end after the start.", error: true);
+            ShowMessage($"Enter times like 1:23:45 or 12:30, within the video's length of {Timecode.Format(_duration)}.", error: true);
             RangeChanged();
             return;
         }
         if (MessageText.Tag is true) ShowMessage("");
-        SetRange(start, Math.Min(end, _duration));
+        SetRange(range.Value.Start, range.Value.End);
     }
 
     void SetRange(double start, double end)
@@ -514,6 +518,10 @@ public partial class MainWindow : Window
                 {
                     item.Set(QueueState.Cancelled, "Cancelled");
                 }
+                catch (DirectoryNotFoundException)
+                {
+                    item.Set(QueueState.Failed, "Can't reach the save folder");
+                }
                 catch (Exception ex) when (ex is ToolException or ArgumentException or IOException or UnauthorizedAccessException)
                 {
                     item.Set(QueueState.Failed, Friendly(ex.Message));
@@ -536,6 +544,7 @@ public partial class MainWindow : Window
             }
             UpdateQueueHeader();
             UpdateDownloadButton();
+            if (_closeWhenStopped) Close();
         }
     }
 
@@ -732,16 +741,25 @@ public partial class MainWindow : Window
             Cancel_Click(this, new RoutedEventArgs());
             return;
         }
+        if (_queueRunning && _closeWhenStopped)
+        {
+            e.Cancel = true;
+            return;
+        }
         if (_queueRunning)
         {
             var answer = MessageBox.Show(this, "Downloads are still running. Close and cancel them?", "YT Downloader",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes)
+            // The queue may have finished while the question was open.
+            if (answer != MessageBoxResult.Yes || _queueRunning)
             {
                 e.Cancel = true;
+                if (answer != MessageBoxResult.Yes) return;
+                // Close once the running download has stopped and cleaned up after itself.
+                _closeWhenStopped = true;
+                CancelAll_Click(this, new RoutedEventArgs());
                 return;
             }
-            CancelAll_Click(this, new RoutedEventArgs());
         }
         _cts?.Cancel();
         base.OnClosing(e);

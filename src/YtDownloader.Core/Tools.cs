@@ -6,8 +6,16 @@ namespace YtDownloader.Core;
 /// <summary>Where the helper programs live, and which JavaScript runtime yt-dlp should use.</summary>
 public sealed record ToolPaths(string YtDlp, string Ffmpeg, string Ffprobe, string JsRuntime = "node", string? SignInChoice = null)
 {
-    /// <summary>The arguments every yt-dlp call starts with: the JavaScript runtime and any sign-in.</summary>
-    public string[] YtDlpBase => ["--js-runtimes", JsRuntime, .. SignIn.ToArgs(SignInChoice)];
+    /// <summary>
+    /// The arguments every yt-dlp call starts with: the JavaScript runtime, where ffmpeg is
+    /// when it isn't on PATH, and any sign-in.
+    /// </summary>
+    public string[] YtDlpBase =>
+    [
+        "--js-runtimes", JsRuntime,
+        .. Path.IsPathRooted(Ffmpeg) ? new[] { "--ffmpeg-location", Path.GetDirectoryName(Ffmpeg)! } : [],
+        .. SignIn.ToArgs(SignInChoice),
+    ];
 
     /// <summary>Finds yt-dlp in a "tools" folder beside the app or above it, else relies on PATH.</summary>
     public static ToolPaths Locate(string? startDirectory = null)
@@ -91,5 +99,25 @@ public static class ProcessRunner
         var lines = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var error = lines.LastOrDefault(l => l.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)) ?? lines.LastOrDefault();
         return error ?? "The tool failed without a message.";
+    }
+}
+
+static class WorkFolder
+{
+    /// <summary>Deletes a working folder, retrying while programs that were just ended let go of their files.</summary>
+    public static async Task DeleteAsync(string path)
+    {
+        for (int attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                await Task.Delay(250);
+            }
+        }
     }
 }

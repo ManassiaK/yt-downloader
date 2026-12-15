@@ -15,14 +15,11 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 
 Download the zip from the latest [release](../../releases), unzip it and run `YtDownloader.App.exe`.
 
-You also need ffmpeg and Node.js 22 or later:
+Nothing else needs installing. On first run the app downloads its helper programs, checks each against its published checksum, and keeps them in `%LOCALAPPDATA%\YtDownloader\tools`:
 
-```powershell
-winget install Gyan.FFmpeg
-winget install OpenJS.NodeJS.LTS
-```
-
-On first run the app downloads yt-dlp from its official releases, checks it against the published checksum, and keeps it in `%LOCALAPPDATA%\YtDownloader\tools`. It checks for a yt-dlp update once a day.
+- yt-dlp, from its official releases. The app checks for an update once a day.
+- ffmpeg, from yt-dlp's builds, unless ffmpeg is already installed.
+- Deno, which yt-dlp needs for YouTube, unless Node.js 22 or later or Deno 2 is already installed.
 
 ## Build
 

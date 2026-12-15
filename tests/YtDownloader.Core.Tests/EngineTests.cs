@@ -191,10 +191,10 @@ public class EngineTests
     [Fact]
     public void Live_arguments_follow_the_choices()
     {
-        var now = LiveRecorder.BuildArgs("node", "https://x", QualityPreference.Best, LiveStart.Now, "w");
+        var now = LiveRecorder.BuildArgs(new ToolPaths("yt-dlp", "ffmpeg", "ffprobe"), "https://x", QualityPreference.Best, LiveStart.Now, "w");
         Assert.DoesNotContain("--live-from-start", now);
         Assert.DoesNotContain("-S", now);
-        var start = LiveRecorder.BuildArgs("node", "https://x", new QualityPreference(QualityKind.MaxHeight, 720), LiveStart.Beginning, "w");
+        var start = LiveRecorder.BuildArgs(new ToolPaths("yt-dlp", "ffmpeg", "ffprobe"), "https://x", new QualityPreference(QualityKind.MaxHeight, 720), LiveStart.Beginning, "w");
         Assert.Contains("--live-from-start", start);
         Assert.Equal("res:720", start[Array.IndexOf(start, "-S") + 1]);
         Assert.Equal("https://x", start[^1]);
@@ -303,7 +303,7 @@ public class EngineTests
         Assert.Equal(["--js-runtimes", "deno"], tools.YtDlpBase);
         Assert.Equal(["--js-runtimes", "deno", "--cookies-from-browser", "edge"], (tools with { SignInChoice = "edge" }).YtDlpBase);
 
-        var live = LiveRecorder.BuildArgs("node", "https://x", QualityPreference.Best, LiveStart.Now, "w", "firefox");
+        var live = LiveRecorder.BuildArgs(tools with { SignInChoice = "firefox" }, "https://x", QualityPreference.Best, LiveStart.Now, "w");
         Assert.Equal("firefox", live[Array.IndexOf(live, "--cookies-from-browser") + 1]);
         Assert.Equal("https://x", live[^1]);
     }
@@ -324,5 +324,43 @@ public class EngineTests
         {
             Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
         }
+    }
+
+    [Fact]
+    public void Typing_a_time_past_the_other_one_moves_the_section()
+    {
+        // 0:00-0:20 selected, start typed as 5:00: the 20 seconds move there.
+        Assert.Equal((300.0, 320.0), RangeEdit.Apply(300, 20, 20, 635, startEdited: true));
+        Assert.Equal((10.0, 30.0), RangeEdit.Apply(300, 30, 20, 635, startEdited: false));
+        // Near the edges the section shortens instead of leaving the video.
+        Assert.Equal((630.0, 635.0), RangeEdit.Apply(630, 20, 20, 635, startEdited: true));
+        Assert.Equal((0.0, 5.0), RangeEdit.Apply(300, 5, 20, 635, startEdited: false));
+        Assert.Equal((10.0, 635.0), RangeEdit.Apply(10, 9999, 20, 635, startEdited: false));
+        Assert.Null(RangeEdit.Apply(700, 800, 20, 635, startEdited: true));
+        Assert.Null(RangeEdit.Apply(5, 0, 20, 635, startEdited: false));
+    }
+
+    [Fact]
+    public void The_apps_own_helper_programs_are_passed_to_yt_dlp()
+    {
+        var own = new ToolPaths("yt-dlp", @"C:\t\ffmpeg\ffmpeg.exe", @"C:\t\ffmpeg\ffprobe.exe", @"deno:C:\t\deno\deno.exe");
+        Assert.Equal(["--js-runtimes", @"deno:C:\t\deno\deno.exe", "--ffmpeg-location", @"C:\t\ffmpeg"], own.YtDlpBase);
+    }
+
+    [Fact]
+    public void Checksum_is_found_in_denos_format()
+    {
+        var hash = new string('A', 64);
+        Assert.Equal(hash, ToolSetup.FindAnyChecksum($"\r\nAlgorithm : SHA256\r\nHash      : {hash}\r\nPath      : C:\\a\\deno.zip\r\n"));
+        Assert.Null(ToolSetup.FindAnyChecksum("Not Found"));
+    }
+
+    [Fact]
+    public void Recording_keeps_every_stream()
+    {
+        Assert.Equal(["rec.mp4"], LiveRecorder.PickInputs(["rec.mp4", "rec.f140.mp4", "rec.f299.mp4"]));
+        Assert.Equal(["rec.mp4.part"], LiveRecorder.PickInputs(["rec.mp4.part", "rec.mp4.ytdl", "rec.mp4.part-Frag7.part"]));
+        // The audio finished but the video was cut off: both are needed.
+        Assert.Equal(["rec.f140.mp4", "rec.f299.mp4.part"], LiveRecorder.PickInputs(["rec.f140.mp4", "rec.f299.mp4.part"]));
     }
 }

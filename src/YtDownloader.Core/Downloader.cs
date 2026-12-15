@@ -101,7 +101,7 @@ public sealed class Downloader(ToolPaths tools)
         }
         finally
         {
-            try { Directory.Delete(work, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            await WorkFolder.DeleteAsync(work);
         }
     }
 

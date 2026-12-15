@@ -58,6 +58,26 @@ public sealed record MediaInfo(
     IReadOnlyList<StreamFormat> Formats,
     Storyboard? Storyboard = null);
 
+/// <summary>Works out the section after the start or end time was typed in.</summary>
+public static class RangeEdit
+{
+    /// <summary>
+    /// Keeps times that are in order. When the edited time passes the other one, the section moves
+    /// there and keeps its length. Null when the times can't make a section of this video.
+    /// </summary>
+    public static (double Start, double End)? Apply(double start, double end, double previousLength, double duration, bool startEdited)
+    {
+        if (start < 0 || start >= duration || end <= 0) return null;
+        end = Math.Min(end, duration);
+        if (end - start < 0.1)
+        {
+            if (startEdited) end = Math.Min(duration, start + previousLength);
+            else start = Math.Max(0, end - previousLength);
+        }
+        return end - start < 0.1 ? null : (start, end);
+    }
+}
+
 public sealed record PlaylistEntry(string Id, string Title, string Url, double? Duration);
 
 public sealed record PlaylistInfo(string Id, string Title, string? Channel, IReadOnlyList<PlaylistEntry> Entries);
