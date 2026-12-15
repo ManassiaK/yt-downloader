@@ -83,17 +83,13 @@ public sealed class QueueItem : Observable
     QueueState _state = QueueState.Waiting;
     string _status = "Waiting";
 
-    public required string Title { get; init; }
-    public required string Detail { get; init; }
-    public required string Folder { get; init; }
+    /// <summary>What to download. This is also what is kept when the app closes.</summary>
+    public required SavedDownload Job { get; init; }
+    public string Title => Job.Title;
+    public string Detail => Job.Detail;
 
-    /// <summary>Set for a single video whose details are already loaded.</summary>
+    /// <summary>Set when the video's details are already loaded; otherwise they are read when its turn comes.</summary>
     public DownloadRequest? Request { get; init; }
-
-    /// <summary>Set for a playlist video: its details are read when its turn comes.</summary>
-    public string? Url { get; init; }
-    public QualityPreference? Preference { get; init; }
-    public TimeRange? Range { get; init; }
 
     /// <summary>The playlist row this came from, kept in step with the queue's status.</summary>
     public PlaylistRow? Mirror { get; init; }

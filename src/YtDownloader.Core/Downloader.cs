@@ -1,17 +1,21 @@
 namespace YtDownloader.Core;
 
-public sealed record DownloadRequest(MediaInfo Info, QualityOption Quality, TimeRange? Range, CutMode Cut, string OutputDirectory);
+public sealed record DownloadRequest(
+    MediaInfo Info, QualityOption Quality, TimeRange? Range, CutMode Cut, string OutputDirectory, SubtitleTrack? Subtitles = null);
+
+/// <summary>A finished download. Note says what went wrong when only the subtitles couldn't be saved.</summary>
+public sealed record DownloadResult(string Path, string? Note = null);
 
 /// <summary>Reads what a link points to: a single video or a playlist.</summary>
 public sealed class YtDlpClient(ToolPaths tools)
 {
     /// <param name="wholePlaylist">For a video link that also names a playlist: true reads the playlist, false only the video.</param>
-    public async Task<ProbeResult> ProbeAsync(string url, bool wholePlaylist = false, CancellationToken ct = default)
+    public async Task<ProbeResult> ProbeAsync(string url, bool wholePlaylist = false, CancellationToken ct = default, string[]? extraArgs = null)
     {
         string[] args =
         [
             .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8",
-            "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist", "-J", url,
+            "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist", .. extraArgs ?? [], "-J", url,
         ];
         var result = await ProcessRunner.RunAsync(tools.YtDlp, args, ct: ct);
         if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StdOut))
@@ -23,8 +27,8 @@ public sealed class YtDlpClient(ToolPaths tools)
 /// <summary>Downloads a whole video or a section of one, without re-encoding unless asked.</summary>
 public sealed class Downloader(ToolPaths tools)
 {
-    /// <summary>Runs the download and returns the path of the finished file.</summary>
-    public async Task<string> RunAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
+    /// <summary>Runs the download and returns the finished file.</summary>
+    public async Task<DownloadResult> RunAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
         var q = request.Quality;
         var range = request.Range;
@@ -38,14 +42,20 @@ public sealed class Downloader(ToolPaths tools)
             var final = FileNames.Unique(request.OutputDirectory, name, q.Container);
             double downloadShare = range is null ? 1.0 : 0.95;
 
+            async Task<DownloadResult> FinishAsync(double from)
+            {
+                var note = request.Subtitles is null ? null
+                    : await SaveSubtitlesAsync(request, from, range?.End ?? double.MaxValue, work, final, ct);
+                progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
+                return new DownloadResult(final, note);
+            }
+
             // A short section of a long video: fetch only that slice. If that fails, fall through to the full download.
             if (q.Video is not null && CutPlanner.ShouldFetchSlice(range, q.EstimateBytes(request.Info.Duration ?? 0)))
             {
                 try
                 {
-                    await FetchSliceAsync(request, range!, work, final, progress, ct);
-                    progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
-                    return final;
+                    return await FinishAsync(await FetchSliceAsync(request, range!, work, final, progress, ct));
                 }
                 catch (ToolException)
                 {
@@ -84,6 +94,7 @@ public sealed class Downloader(ToolPaths tools)
             }, ct: ct);
             if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
 
+            double start = 0;
             if (merge)
             {
                 File.Move(Find(work, "merged"), final);
@@ -93,11 +104,10 @@ public sealed class Downloader(ToolPaths tools)
                 progress?.Report(new DownloadProgress(DownloadStage.Cutting, downloadShare));
                 var videoFile = q.Video is null ? null : Find(work, q.Video.Id);
                 var audioFile = q.Audio is null ? null : Find(work, q.Audio.Id);
-                await CutAsync(videoFile, audioFile, range, request.Cut, work, final, ct);
+                start = await CutAsync(videoFile, audioFile, range, request.Cut, work, final, ct);
             }
 
-            progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
-            return final;
+            return await FinishAsync(start);
         }
         finally
         {
@@ -106,18 +116,10 @@ public sealed class Downloader(ToolPaths tools)
     }
 
     /// <summary>Asks yt-dlp for fresh stream addresses, then has ffmpeg read only the section from them.</summary>
-    async Task FetchSliceAsync(DownloadRequest request, TimeRange range, string work, string final, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    async Task<double> FetchSliceAsync(DownloadRequest request, TimeRange range, string work, string final, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         var q = request.Quality;
-        string[] probeArgs =
-        [
-            .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
-            "-f", string.Join(',', new[] { q.Video!.Id, q.Audio?.Id }.Where(id => id is not null)),
-            "--print", "%(format_id)s\t%(url)s\t%(http_headers)j", request.Info.Url,
-        ];
-        var probe = await ProcessRunner.RunAsync(tools.YtDlp, probeArgs, ct: ct);
-        if (probe.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
-        var sources = ParseSources(probe.StdOut);
+        var sources = await StreamSources.GetAsync(tools, request.Info.Url, new[] { q.Video!.Id, q.Audio?.Id }.OfType<string>(), ct);
         if (!sources.TryGetValue(q.Video.Id, out var video)) throw new ToolException("The video stream's address wasn't returned.");
         (string Url, IReadOnlyDictionary<string, string> Headers)? audio = null;
         if (q.Audio is not null)
@@ -156,39 +158,17 @@ public sealed class Downloader(ToolPaths tools)
             from = CutPlanner.ParseStartTime(start.StdOut, range.Start);
         }
         if (!File.Exists(cutVideo) || new FileInfo(cutVideo).Length == 0) throw new ToolException("The slice came back empty.");
-        if (audio is null) return;
+        if (audio is null) return from;
 
         progress?.Report(new DownloadProgress(DownloadStage.Cutting, 0.95));
         var cutAudio = Path.Combine(work, "cut-audio.mka");
         await Ffmpeg(CutPlanner.SliceAudioArgs(audio.Value.Url, audio.Value.Headers, cutAudio, from, range.End), ct);
         await Ffmpeg(CutPlanner.MuxArgs(cutVideo, cutAudio, final), ct);
+        return from;
     }
 
-    /// <summary>Reads "format id, address, headers as JSON" lines, separated by tabs.</summary>
-    public static Dictionary<string, (string Url, IReadOnlyDictionary<string, string> Headers)> ParseSources(string output)
-    {
-        var result = new Dictionary<string, (string, IReadOnlyDictionary<string, string>)>();
-        foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var parts = line.Split('\t');
-            if (parts.Length < 2 || !parts[1].StartsWith("http", StringComparison.OrdinalIgnoreCase)) continue;
-            var headers = new Dictionary<string, string>();
-            if (parts.Length > 2)
-            {
-                try
-                {
-                    using var doc = System.Text.Json.JsonDocument.Parse(parts[2]);
-                    foreach (var h in doc.RootElement.EnumerateObject())
-                        if (h.Value.ValueKind == System.Text.Json.JsonValueKind.String) headers[h.Name] = h.Value.GetString()!;
-                }
-                catch (System.Text.Json.JsonException) { }
-            }
-            result[parts[0]] = (parts[1], headers);
-        }
-        return result;
-    }
-
-    async Task CutAsync(string? video, string? audio, TimeRange? range, CutMode mode, string work, string final, CancellationToken ct)
+    /// <summary>Cuts the downloaded streams and returns the time at which the saved file really starts.</summary>
+    async Task<double> CutAsync(string? video, string? audio, TimeRange? range, CutMode mode, string work, string final, CancellationToken ct)
     {
         // No range: this is a single stream (audio only, or a video with no sound) that only needs repackaging.
         double start = range?.Start ?? 0;
@@ -197,7 +177,7 @@ public sealed class Downloader(ToolPaths tools)
         if (video is null)
         {
             await Ffmpeg(CutPlanner.AudioArgs(audio!, final, start, end), ct);
-            return;
+            return start;
         }
 
         double from = start;
@@ -213,11 +193,40 @@ public sealed class Downloader(ToolPaths tools)
             if (probe.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
             from = CutPlanner.ParseStartTime(probe.StdOut, start);
         }
-        if (audio is null) return;
+        if (audio is null) return from;
 
         var cutAudio = Path.Combine(work, "cut-audio.mka");
         await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, end), ct);
         await Ffmpeg(CutPlanner.MuxArgs(cutVideo, cutAudio, final), ct);
+        return from;
+    }
+
+    /// <summary>Saves an .srt beside the video, timed to match it. Returns a note instead of failing the download.</summary>
+    async Task<string?> SaveSubtitlesAsync(DownloadRequest request, double from, double to, string work, string final, CancellationToken ct)
+    {
+        var track = request.Subtitles!;
+        for (int attempt = 1; ; attempt++)
+        {
+            var result = await ProcessRunner.RunAsync(tools.YtDlp, Subtitles.Args(tools, request.Info.Url, track, work), ct: ct);
+            if (Directory.GetFiles(work, "subs.*json3").FirstOrDefault() is { } file)
+            {
+                try
+                {
+                    var cues = Subtitles.Cut(Subtitles.Parse(await File.ReadAllTextAsync(file, ct)), from, to, track.Automatic);
+                    if (cues.Count == 0) return "no subtitles in this part";
+                    await File.WriteAllTextAsync(Path.ChangeExtension(final, ".srt"), Subtitles.ToSrt(cues), new System.Text.UTF8Encoding(true), ct);
+                    return null;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    return "subtitles couldn't be read";
+                }
+            }
+            bool tooMany = result.StdErr.Contains("429");
+            if (attempt == 3 || !tooMany) return tooMany ? "YouTube refused the subtitles for now" : "subtitles couldn't be fetched";
+            // YouTube limits subtitle requests; a short wait is often enough.
+            await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
+        }
     }
 
     async Task Ffmpeg(string[] args, CancellationToken ct, Action<string>? onStdOutLine = null)

@@ -69,7 +69,34 @@ public static class YtDlpJson
             Str(e, "thumbnail"),
             chapters,
             formats,
-            storyboard);
+            storyboard,
+            Str(e, "language"),
+            ParseSubtitles(e));
+    }
+
+    /// <summary>
+    /// Lists written subtitles, plus the automatic ones for the language spoken. YouTube also offers
+    /// machine translations into some 150 languages; those are left out.
+    /// </summary>
+    static List<SubtitleTrack> ParseSubtitles(JsonElement e)
+    {
+        var tracks = new List<SubtitleTrack>();
+        void Add(string property, bool automatic, Func<string, bool> wanted)
+        {
+            if (!e.TryGetProperty(property, out var all) || all.ValueKind != JsonValueKind.Object) return;
+            foreach (var track in all.EnumerateObject())
+            {
+                if (track.Value.ValueKind != JsonValueKind.Array || !wanted(track.Name)) continue;
+                var forms = track.Value.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.Object).ToList();
+                if (!forms.Any(f => Str(f, "ext") == "json3")) continue;
+                var name = forms.Select(f => Str(f, "name")).FirstOrDefault(n => !string.IsNullOrEmpty(n)) ?? track.Name;
+                tracks.Add(new SubtitleTrack(track.Name, name.Replace(" (Original)", ""), automatic));
+            }
+        }
+        Add("subtitles", false, code => code != "live_chat");
+        var spoken = Str(e, "language") is { } l ? SubtitleTrack.Base(l) : null;
+        Add("automatic_captions", true, code => code.EndsWith("-orig") && (spoken is null || SubtitleTrack.Base(code) == spoken));
+        return tracks;
     }
 
     static Storyboard? ParseStoryboard(JsonElement f)

@@ -38,6 +38,8 @@ public partial class MainWindow : Window
     bool _selectingSignIn;
     readonly Dictionary<string, Task<BitmapSource?>> _sheets = [];
     int _previewVersion;
+    readonly List<TimeRange> _sections = [];
+    Mutex? _queueLock;
 
     public MainWindow()
     {
@@ -70,7 +72,12 @@ public partial class MainWindow : Window
         foreach (var (name, pref) in prefs.Where(x => x.Pref.Kind is QualityKind.Best or QualityKind.MaxHeight))
             LiveQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         LiveQuality.SelectedIndex = 0;
-        Loaded += async (_, _) => await PrepareToolsAsync();
+        Loaded += async (_, _) =>
+        {
+            _ = CheckForUpdateAsync();
+            await PrepareToolsAsync();
+            if (_client is not null) RestoreQueue();
+        };
     }
 
     // ---- First-run setup ----
@@ -162,6 +169,13 @@ public partial class MainWindow : Window
         _playlist = null;
         _sheets.Clear();
         StartPreview.Source = EndPreview.Source = null;
+        _sections.Clear();
+        ShowSections();
+        SubtitleBox.Items.Clear();
+        SubtitleBox.Items.Add(new ComboBoxItem { Content = "None" });
+        foreach (var track in info.Subtitles ?? []) SubtitleBox.Items.Add(new ComboBoxItem { Content = track.Label, Tag = track });
+        SubtitleBox.SelectedIndex = 0;
+        SubtitlePanel.Visibility = SubtitleBox.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         PlaylistPanel.Visibility = Visibility.Collapsed;
         VideoPanel.Visibility = Visibility.Visible;
         WholePlaylistButton.Visibility = offerPlaylist ? Visibility.Visible : Visibility.Collapsed;
@@ -310,7 +324,8 @@ public partial class MainWindow : Window
         LengthText.Text = _duration > 0 ? (IsWholeVideo ? "Whole video" : $"Selected {Timecode.Format(length)}") : "";
         foreach (var row in _qualities)
             row.Size = length > 0 ? "~" + SizeText(row.Option.EstimateBytes(length)) : "";
-        CutPanel.IsEnabled = !IsWholeVideo;
+        CutPanel.IsEnabled = !IsWholeVideo || _sections.Count > 0;
+        AddSectionButton.IsEnabled = !IsWholeVideo;
         UpdatePreviews();
         UpdateDownloadButton();
     }
@@ -347,12 +362,23 @@ public partial class MainWindow : Window
         {
             if (_video?.Live == LiveState.IsLive)
             {
+                if (LiveSectionRadio.IsChecked == true)
+                {
+                    DownloadButton.Content = "Download section";
+                    DownloadButton.IsEnabled = !_busy && _tools is not null;
+                    return;
+                }
                 DownloadButton.Content = "Record";
                 // A recording and the queue don't run at the same time.
                 DownloadButton.IsEnabled = !_busy && !_queueRunning && _recorder is not null;
                 return;
             }
-            DownloadButton.Content = _video is null || IsWholeVideo ? "Download video" : "Download section";
+            DownloadButton.Content = _sections.Count switch
+            {
+                0 => _video is null || IsWholeVideo ? "Download video" : "Download section",
+                1 => "Download 1 section",
+                var n => $"Download {n} sections",
+            };
             DownloadButton.IsEnabled = !_busy && _video is not null && _video.Live != LiveState.Upcoming && QualityList.SelectedItem is not null;
         }
     }
@@ -360,6 +386,7 @@ public partial class MainWindow : Window
     void Download_Click(object sender, RoutedEventArgs e)
     {
         if (_playlist is not null) EnqueuePlaylist();
+        else if (_video?.Live == LiveState.IsLive && LiveSectionRadio.IsChecked == true) EnqueueLiveSection();
         else if (_video?.Live == LiveState.IsLive) _ = RecordAsync();
         else EnqueueVideo();
     }
@@ -415,17 +442,123 @@ public partial class MainWindow : Window
     void EnqueueVideo()
     {
         if (_video is null || QualityList.SelectedItem is not QualityRow quality) return;
-        TimeRange? range = IsWholeVideo ? null : new TimeRange(StartSlider.Value, EndSlider.Value);
+        var ranges = _sections.Count > 0 ? _sections.Cast<TimeRange?>().ToList()
+            : [IsWholeVideo ? null : new TimeRange(StartSlider.Value, EndSlider.Value)];
         var mode = ExactRadio.IsChecked == true ? CutMode.Exact : CutMode.Lossless;
+        var subtitles = (SubtitleBox.SelectedItem as ComboBoxItem)?.Tag as SubtitleTrack;
         string qualityText = quality.Option.Label == "Best available" ? quality.Option.Detail : quality.Option.Label;
+        Enqueue(ranges.Select(range => new QueueItem
+        {
+            Job = new SavedDownload(_video.Title, $"{RangeText(range)} · {qualityText}", _folder, _video.Url,
+                QualityCatalog.PreferenceFor(quality.Option), range, mode, subtitles?.Key),
+            Request = new DownloadRequest(_video, quality.Option, range, mode, _folder, subtitles),
+        }).ToList());
+        _sections.Clear();
+        ShowSections();
+        ShowMessage((ranges.Count > 1 ? $"Added {ranges.Count} sections to the queue." : "Added to the queue.")
+            + " You can load another link while it downloads.");
+    }
+
+    void EnqueueLiveSection()
+    {
+        if (_video is null) return;
+        if (!Timecode.TryParse(LiveFromBox.Text, out var from) || !Timecode.TryParse(LiveToBox.Text, out var to) || from - to < 1)
+        {
+            ShowMessage("Enter how long ago the part started and ended, like 0:05:00 and 0:02:00. The first must be longer ago.", error: true);
+            return;
+        }
+        var now = DateTimeOffset.Now;
+        var aired = new AiredRange(now.AddSeconds(-from), now.AddSeconds(-to));
+        var choice = (ComboBoxItem)LiveQuality.SelectedItem;
         Enqueue([new QueueItem
         {
-            Title = _video.Title,
-            Detail = $"{RangeText(range)} · {qualityText}",
-            Folder = _folder,
-            Request = new DownloadRequest(_video, quality.Option, range, mode, _folder),
+            Job = new SavedDownload(_video.Title, $"Aired {aired.From.LocalDateTime:H:mm:ss} to {aired.To.LocalDateTime:H:mm:ss} · {choice.Content}",
+                _folder, _video.Url, (QualityPreference)choice.Tag, Aired: aired),
         }]);
-        ShowMessage("Added to the queue. You can load another link while it downloads.");
+        ShowMessage("Added to the queue.");
+    }
+
+    // ---- Several sections of one video ----
+
+    void AddSection_Click(object sender, RoutedEventArgs e)
+    {
+        var range = new TimeRange(StartSlider.Value, EndSlider.Value);
+        if (!IsWholeVideo && !_sections.Contains(range)) _sections.Add(range);
+        ShowSections();
+    }
+
+    void ShowSections()
+    {
+        SectionsPanel.Children.Clear();
+        foreach (var section in _sections)
+        {
+            var button = new Button
+            {
+                Content = RangeText(section) + "  ✕",
+                ToolTip = "Remove this section",
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 6, 6),
+                FontSize = 12,
+            };
+            button.Click += (_, _) => { _sections.Remove(section); ShowSections(); };
+            SectionsPanel.Children.Add(button);
+        }
+        SectionsHint.Text = _sections.Count > 0 ? "Only the sections listed here are downloaded." : "";
+        CutPanel.IsEnabled = !IsWholeVideo || _sections.Count > 0;
+        UpdateDownloadButton();
+    }
+
+    // ---- Live choices ----
+
+    void LiveChoice_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!IsInitialized) return;
+        LiveHint.Text = LiveSectionRadio.IsChecked == true
+            ? "The part goes into the queue like any other download. It may start and end a few seconds wide, and nothing is re-encoded."
+            : "Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding.";
+        UpdateDownloadButton();
+    }
+
+    void LiveBox_GotFocus(object sender, RoutedEventArgs e) => LiveSectionRadio.IsChecked = true;
+
+    // ---- Queue kept between runs ----
+
+    void SaveQueue()
+    {
+        // While closing, the file already holds what was unfinished; cancelled rows must not replace it.
+        if (_queueLock is null || _closeWhenStopped) return;
+        QueueStore.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job));
+    }
+
+    void RestoreQueue()
+    {
+        if (_queueLock is not null) return;
+        // Only one open window looks after the saved queue, so nothing is downloaded twice.
+        var queueLock = new Mutex(false, "YtDownloader.Queue");
+        bool mine;
+        try { mine = queueLock.WaitOne(0); } catch (AbandonedMutexException) { mine = true; }
+        if (!mine) { queueLock.Dispose(); return; }
+        _queueLock = queueLock;
+        var saved = QueueStore.Load();
+        if (saved.Count == 0) return;
+        Enqueue(saved.Select(job => new QueueItem { Job = job }).ToList());
+        ShowMessage(saved.Count == 1 ? "Continuing 1 download from last time." : $"Continuing {saved.Count} downloads from last time.");
+    }
+
+    // ---- New versions ----
+
+    async Task CheckForUpdateAsync()
+    {
+        var current = typeof(MainWindow).Assembly.GetName().Version;
+        if (current is null || await UpdateCheck.FindAsync(Http, current) is not { } update) return;
+        UpdateButton.Content = $"Get version {update.Version}";
+        UpdateButton.Tag = update.Page;
+        UpdateButton.Visibility = Visibility.Visible;
+    }
+
+    void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (UpdateButton.Tag is string page) Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
     }
 
     void EnqueuePlaylist()
@@ -447,12 +580,9 @@ public partial class MainWindow : Window
             }
             items.Add(new QueueItem
             {
-                Title = row.Entry.Title,
-                Detail = $"{RangeText(range)} · {choice.Content}",
-                Folder = _folder,
-                Url = row.Entry.Url,
-                Preference = pref,
-                Range = range,
+                Job = new SavedDownload(row.Entry.Title, $"{RangeText(range)} · {choice.Content}", _folder, row.Entry.Url, pref, range,
+                    PlaylistExact.IsChecked == true ? CutMode.Exact : CutMode.Lossless,
+                    PlaylistSubtitles.IsChecked == true ? SubtitleTrack.AutoPick : null),
                 Mirror = row,
             });
         }
@@ -498,18 +628,32 @@ public partial class MainWindow : Window
                 });
                 try
                 {
-                    var request = item.Request;
-                    if (request is null)
+                    var job = item.Job;
+                    string? note = null;
+                    if (job.Aired is { } aired)
                     {
-                        item.Set(QueueState.Running, "Reading…");
-                        var probe = await _client.ProbeAsync(item.Url!, wholePlaylist: false, token);
-                        var info = probe.Video ?? throw new ToolException("This link isn't a single video.");
-                        var quality = QualityCatalog.Resolve(QualityCatalog.Build(info), item.Preference!);
-                        var range = item.Range is null ? null : TimeRange.Create(item.Range.Start, item.Range.End, info.Duration);
-                        request = new DownloadRequest(info, quality, range, CutMode.Lossless, item.Folder);
+                        item.OutputPath = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
+                            .RunAsync(job.Url, job.Title, job.Quality, aired, job.Folder, progress, token);
                     }
-                    item.OutputPath = await _downloader.RunAsync(request, progress, token);
-                    item.Set(QueueState.Done, "Done");
+                    else
+                    {
+                        var request = item.Request;
+                        if (request is null)
+                        {
+                            item.Set(QueueState.Running, "Reading…");
+                            var probe = await _client.ProbeAsync(job.Url, wholePlaylist: false, token);
+                            var info = probe.Video ?? throw new ToolException("This link isn't a single video.");
+                            var quality = QualityCatalog.Resolve(QualityCatalog.Build(info), job.Quality);
+                            var range = job.Range is null ? null : TimeRange.Create(job.Range.Start, job.Range.End, info.Duration);
+                            var subtitles = SubtitleTrack.Find(info, job.Subtitles);
+                            if (subtitles is null && job.Subtitles is not null) note = "this video has no subtitles";
+                            request = new DownloadRequest(info, quality, range, job.Cut, job.Folder, subtitles);
+                        }
+                        var result = await _downloader.RunAsync(request, progress, token);
+                        item.OutputPath = result.Path;
+                        note ??= result.Note;
+                    }
+                    item.Set(QueueState.Done, note is null ? "Done" : $"Done, but {note}");
                     _lastFile = item.OutputPath;
                     StatusText.Text = $"Saved {Path.GetFileName(item.OutputPath)}";
                     ShowButton.Visibility = Visibility.Visible;
@@ -563,6 +707,7 @@ public partial class MainWindow : Window
         QueueTitle.Text = parts.Count == 0 ? "Queue" : "Queue · " + string.Join(", ", parts);
         ClearFinishedButton.IsEnabled = _queue.Any(i => i.IsFinished);
         CancelAllButton.IsEnabled = waiting + running > 0;
+        SaveQueue();
     }
 
     void QueueRemove_Click(object sender, RoutedEventArgs e)
@@ -619,10 +764,11 @@ public partial class MainWindow : Window
 
     static string BrowserName(string browser) => char.ToUpperInvariant(browser[0]) + browser[1..];
 
+    ToolPaths? ToolsWithSignIn => _tools is null ? null : _tools with { SignInChoice = _settings.SignIn };
+
     void ApplyTools()
     {
-        if (_tools is null) return;
-        var tools = _tools with { SignInChoice = _settings.SignIn };
+        if (ToolsWithSignIn is not { } tools) return;
         _client = new YtDlpClient(tools);
         _downloader = new Downloader(tools);
         _recorder = new LiveRecorder(tools);
@@ -748,7 +894,7 @@ public partial class MainWindow : Window
         }
         if (_queueRunning)
         {
-            var answer = MessageBox.Show(this, "Downloads are still running. Close and cancel them?", "YT Downloader",
+            var answer = MessageBox.Show(this, "Downloads are still running. Close anyway? They start again the next time you open the app.", "YT Downloader",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
             // The queue may have finished while the question was open.
             if (answer != MessageBoxResult.Yes || _queueRunning)

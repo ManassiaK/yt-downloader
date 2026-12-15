@@ -39,6 +39,7 @@
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
             <TextBlock x:Name="MessageText" Text="Paste a video or playlist link to start." Foreground="#666" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="520" />
             <Button x:Name="WholePlaylistButton" Content="Load the whole playlist" Margin="12,0,0,0" Visibility="Collapsed" Click="WholePlaylist_Click" />
+            <Button x:Name="UpdateButton" Margin="12,0,0,0" Visibility="Collapsed" ToolTip="Opens the download page in your browser" Click="Update_Click" />
         </StackPanel>
 
         <ScrollViewer x:Name="VideoPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="0,10,0,0">
@@ -95,6 +96,11 @@
                     </StackPanel>
                 </StackPanel>
                 <WrapPanel x:Name="ChapterPanel" Margin="0,8,0,0" />
+                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                    <Button x:Name="AddSectionButton" Content="Add this section" ToolTip="Collect several sections, then download them together" Click="AddSection_Click" />
+                    <TextBlock x:Name="SectionsHint" Foreground="#666" VerticalAlignment="Center" Margin="10,0,0,0" />
+                </StackPanel>
+                <WrapPanel x:Name="SectionsPanel" Margin="0,6,0,0" />
 
                 <TextBlock Text="Quality" Style="{StaticResource Label}" />
                 <ListBox x:Name="QualityList" HorizontalContentAlignment="Stretch" MaxHeight="200">
@@ -120,14 +126,29 @@
                     <RadioButton x:Name="LosslessRadio" IsChecked="True" Content="Untouched quality. May start a few seconds early." />
                     <RadioButton x:Name="ExactRadio" Margin="0,6,0,0" Content="Exact to the frame. Re-encodes the video, so it's slower and slightly lossy." />
                 </StackPanel>
+                <StackPanel x:Name="SubtitlePanel" Orientation="Horizontal" Margin="0,14,0,0">
+                    <TextBlock Text="Subtitles" Foreground="#666" VerticalAlignment="Center" />
+                    <ComboBox x:Name="SubtitleBox" Width="240" Margin="10,0,0,0" VerticalContentAlignment="Center"
+                              ToolTip="Saved as an .srt file beside the video, with the same name" />
+                </StackPanel>
                 </StackPanel>
                 <StackPanel x:Name="LivePanel" Visibility="Collapsed">
                     <TextBlock Text="Record from" Style="{StaticResource Label}" />
-                    <RadioButton x:Name="LiveNowRadio" IsChecked="True" Content="Now" />
-                    <RadioButton x:Name="LiveStartRadio" Margin="0,6,0,0" Content="The start of the stream. Experimental; reaches back at most 120 hours." />
+                    <RadioButton x:Name="LiveNowRadio" IsChecked="True" Content="Now" Checked="LiveChoice_Checked" />
+                    <RadioButton x:Name="LiveStartRadio" Margin="0,6,0,0" Content="The start of the stream. Experimental; reaches back at most 120 hours." Checked="LiveChoice_Checked" />
+                    <RadioButton x:Name="LiveSectionRadio" Margin="0,6,0,0" VerticalContentAlignment="Center" Checked="LiveChoice_Checked"
+                                 AutomationProperties.Name="A part that already aired">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="A part that already aired: from" VerticalAlignment="Center" />
+                            <TextBox x:Name="LiveFromBox" Text="0:05:00" Width="76" Margin="8,0" FontFamily="Consolas" GotFocus="LiveBox_GotFocus" />
+                            <TextBlock Text="ago to" VerticalAlignment="Center" />
+                            <TextBox x:Name="LiveToBox" Text="0:00:00" Width="76" Margin="8,0" FontFamily="Consolas" GotFocus="LiveBox_GotFocus" />
+                            <TextBlock Text="ago" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </RadioButton>
                     <TextBlock Text="Quality" Style="{StaticResource Label}" />
                     <ComboBox x:Name="LiveQuality" Width="190" HorizontalAlignment="Left" VerticalContentAlignment="Center" />
-                    <TextBlock Foreground="#666" Margin="0,14,0,0" TextWrapping="Wrap"
+                    <TextBlock x:Name="LiveHint" Foreground="#666" Margin="0,14,0,0" TextWrapping="Wrap"
                                Text="Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding." />
                 </StackPanel>
             </StackPanel>
@@ -141,12 +162,18 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock x:Name="PlaylistTitle" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-            <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+            <StackPanel Grid.Row="1" Margin="0,8,0,0">
+            <StackPanel Orientation="Horizontal">
                 <Button Content="Select all" Click="SelectAll_Click" />
                 <Button Content="Select none" Margin="8,0,0,0" Click="SelectNone_Click" />
                 <TextBlock Text="Quality" Foreground="#666" VerticalAlignment="Center" Margin="20,0,8,0" />
                 <ComboBox x:Name="PlaylistQuality" Width="190" SelectedIndex="0" VerticalContentAlignment="Center" />
                 <TextBlock x:Name="SelectedCountText" Foreground="#666" VerticalAlignment="Center" Margin="16,0,0,0" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <CheckBox x:Name="PlaylistExact" Content="Cut sections exact to the frame" ToolTip="Re-encodes the video of each section, so it's slower and slightly lossy. Whole videos are never re-encoded." />
+                <CheckBox x:Name="PlaylistSubtitles" Content="Save subtitles" Margin="24,0,0,0" ToolTip="In each video's own language where there are any, as an .srt file beside the video" />
+            </StackPanel>
             </StackPanel>
             <Grid Grid.Row="2" Margin="6,12,24,4">
                 <Grid.ColumnDefinitions>

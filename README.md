@@ -1,6 +1,6 @@
 # YT Downloader
 
-A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist and records streams that are live.
+A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist and records streams that are live or saves a part that already aired. Subtitles can be saved alongside, and unfinished downloads continue the next time the app opens.
 
 It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org/).
 

@@ -56,7 +56,9 @@ public sealed record MediaInfo(
     string? Thumbnail,
     IReadOnlyList<Chapter> Chapters,
     IReadOnlyList<StreamFormat> Formats,
-    Storyboard? Storyboard = null);
+    Storyboard? Storyboard = null,
+    string? Language = null,
+    IReadOnlyList<SubtitleTrack>? Subtitles = null);
 
 /// <summary>Works out the section after the start or end time was typed in.</summary>
 public static class RangeEdit

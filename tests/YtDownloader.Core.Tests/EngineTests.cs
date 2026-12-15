@@ -247,7 +247,7 @@ public class EngineTests
     public void Stream_addresses_are_read_per_format()
     {
         var output = "401\thttps://v.example/x?a=1\t{\"User-Agent\": \"UA\"}\r\n251\thttps://a.example/y\tnot json\nWARNING: noise\n";
-        var sources = Downloader.ParseSources(output);
+        var sources = StreamSources.Parse(output);
         Assert.Equal(2, sources.Count);
         Assert.Equal("https://v.example/x?a=1", sources["401"].Url);
         Assert.Equal("UA", sources["401"].Headers["User-Agent"]);
@@ -362,5 +362,100 @@ public class EngineTests
         Assert.Equal(["rec.mp4.part"], LiveRecorder.PickInputs(["rec.mp4.part", "rec.mp4.ytdl", "rec.mp4.part-Frag7.part"]));
         // The audio finished but the video was cut off: both are needed.
         Assert.Equal(["rec.f140.mp4", "rec.f299.mp4.part"], LiveRecorder.PickInputs(["rec.f140.mp4", "rec.f299.mp4.part"]));
+    }
+
+    [Fact]
+    public void Subtitles_are_listed_and_picked()
+    {
+        var json = """
+            {"id":"x","title":"t","language":"en-US","formats":[],
+             "subtitles":{"de-DE":[{"ext":"json3","name":"German"}],"en":[{"ext":"json3","name":"English"}],"live_chat":[{"ext":"json"}]},
+             "automatic_captions":{"en-orig":[{"ext":"json3","name":"English (Original)"}],"fr-orig":[{"ext":"json3","name":"French"}],"sv":[{"ext":"json3","name":"Swedish"}]}}
+            """;
+        var info = YtDlpJson.Parse(json).Video!;
+        Assert.Equal(["German", "English", "English (automatic)"], info.Subtitles!.Select(t => t.Label));
+        Assert.Equal("w:en", SubtitleTrack.Find(info, SubtitleTrack.AutoPick)!.Key);
+        Assert.Equal("German", SubtitleTrack.Find(info, "w:de-DE")!.Name);
+        Assert.True(SubtitleTrack.Find(info, "a:en-orig")!.Automatic);
+        Assert.Null(SubtitleTrack.Find(info, null));
+        Assert.Null(SubtitleTrack.Find(info, "w:xx"));
+    }
+
+    [Fact]
+    public void Subtitles_are_shifted_to_the_section()
+    {
+        var json = """
+            {"events":[{"tStartMs":0,"dDurationMs":9000},
+              {"tStartMs":1000,"dDurationMs":4000,"segs":[{"utf8":"one "},{"utf8":"two"}]},
+              {"tStartMs":3000,"aAppend":1,"segs":[{"utf8":"\n"}]},
+              {"tStartMs":4000,"dDurationMs":4000,"segs":[{"utf8":"three\nfour"}]},
+              {"tStartMs":20000,"dDurationMs":1000,"segs":[{"utf8":"late"}]}]}
+            """;
+        var cues = Subtitles.Parse(json);
+        Assert.Equal(3, cues.Count);
+        Assert.Equal(new SubtitleCue(1, 5, "one two"), cues[0]);
+        var cut = Subtitles.Cut(cues, 2, 7, noOverlap: true);
+        Assert.Equal([new SubtitleCue(0, 2, "one two"), new SubtitleCue(2, 5, "three\nfour")], cut);
+        Assert.StartsWith("1\r\n00:00:00,000 --> 00:00:02,000\r\none two\r\n\r\n2\r\n", Subtitles.ToSrt(cut));
+        Assert.Contains("01:00:01,500", Subtitles.ToSrt([new SubtitleCue(3601.5, 3602, "x")]));
+    }
+
+    [Fact]
+    public void Live_pieces_cover_the_requested_time()
+    {
+        var now = new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+        var head = new LiveSectionDownloader.Head(1000, 5000);
+        Assert.Equal((939, 976), LiveSectionDownloader.Pieces(head, now, new AiredRange(now.AddMinutes(-5), now.AddMinutes(-2))));
+        Assert.Equal((987, 1000), LiveSectionDownloader.Pieces(head, now, new AiredRange(now.AddMinutes(-1), now)));
+        // Reaching back past the start of the stream begins at its start.
+        Assert.Equal(0, LiveSectionDownloader.Pieces(head, now, new AiredRange(now.AddHours(-9), now)).First);
+        Assert.Throws<ToolException>(() => LiveSectionDownloader.Pieces(head, now, new AiredRange(now.AddHours(-9), now.AddHours(-8))));
+        Assert.Equal("https://x/v?a=1&sq=7", LiveSectionDownloader.PieceUrl("https://x/v?a=1", 7));
+        Assert.Equal("https://x/v/a/1/sq/7", LiveSectionDownloader.PieceUrl("https://x/v/a/1/", 7));
+    }
+
+    [Fact]
+    public void Queue_survives_a_restart()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "ytd-queue-" + Guid.NewGuid().ToString("N"), "queue.json");
+        try
+        {
+            Assert.Empty(QueueStore.Load(path));
+            var now = DateTimeOffset.Now;
+            SavedDownload[] items =
+            [
+                new("a", "d", @"C:\x", "https://a", new QualityPreference(QualityKind.MaxHeight, 1080), new TimeRange(1.5, 20), CutMode.Exact, "w:en"),
+                new("b", "d", @"C:\x", "https://b", QualityPreference.Best, Aired: new AiredRange(now.AddMinutes(-5), now)),
+            ];
+            QueueStore.Save(items, path);
+            Assert.Equal(items, QueueStore.Load(path));
+            File.WriteAllText(path, "[{\"Title\":\"no link\"}, null]");
+            Assert.Empty(QueueStore.Load(path));
+            File.WriteAllText(path, "broken");
+            Assert.Empty(QueueStore.Load(path));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Every_quality_row_is_found_again_after_a_restart()
+    {
+        var options = QualityCatalog.Build(Video());
+        Assert.All(options, o => Assert.Equal(o, QualityCatalog.Resolve(options, QualityCatalog.PreferenceFor(o))));
+    }
+
+    [Fact]
+    public void Only_a_newer_release_is_announced()
+    {
+        static string Json(string tag, string page = "https://github.com/a/b/releases/tag/x") => $$"""{"tag_name":"{{tag}}","html_url":"{{page}}"}""";
+        var current = new Version(0, 3, 0, 0);
+        Assert.Equal(new Version(0, 4, 0), UpdateCheck.Parse(Json("v0.4.0"), current)!.Version);
+        Assert.Null(UpdateCheck.Parse(Json("v0.3.0"), current));
+        Assert.Null(UpdateCheck.Parse(Json("v0.2.9"), current));
+        Assert.Null(UpdateCheck.Parse(Json("v0.4.0", "https://evil.example/"), current));
+        Assert.Null(UpdateCheck.Parse("{\"message\":\"Not Found\"}", current));
     }
 }

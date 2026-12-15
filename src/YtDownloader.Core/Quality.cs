@@ -64,6 +64,12 @@ public static class QualityCatalog
         return options;
     }
 
+    /// <summary>Describes a row so that Resolve picks the same one when the video is read again.</summary>
+    public static QualityPreference PreferenceFor(QualityOption option) =>
+        option.IsAudioOnly ? new(QualityKind.AudioOnly)
+        : option.IsCompatible ? new(QualityKind.Compatible)
+        : new(QualityKind.MaxHeight, option.Video!.Height ?? 0);
+
     public static QualityOption Resolve(IReadOnlyList<QualityOption> options, QualityPreference pref)
     {
         if (options.Count == 0) throw new ToolException("This video has no downloadable streams.");
