@@ -1,6 +1,6 @@
 namespace YtDownloader.Core;
 
-/// <summary>Sums up what the queue did while nobody was looking, for a notification.</summary>
+/// <summary>Sums up what the queue did while nobody was looking, for a notification, and what it still holds when the app opens.</summary>
 public sealed class QueueSummary
 {
     readonly List<string> _saved = [];
@@ -20,4 +20,13 @@ public sealed class QueueSummary
         (0, var failed) => ("Downloads failed", $"None of the {failed} could be saved"),
         (var saved, var failed) => ("Downloads finished", $"{saved} saved, {failed} failed"),
     };
+
+    /// <summary>Says what was brought back from last time.</summary>
+    public static string DescribeRestored(int left, int failed, bool paused)
+    {
+        string Count(int n) => n == 1 ? "1 download" : $"{n} downloads";
+        if (left == 0) return $"{Count(failed)} failed last time. Press Retry failed to try again.";
+        return (paused ? $"The queue is still paused, with {Count(left)} in it. Press Resume to continue." : $"Continuing {Count(left)} from last time.")
+            + (failed > 0 ? $" {Count(failed)} failed and can be retried." : "");
+    }
 }

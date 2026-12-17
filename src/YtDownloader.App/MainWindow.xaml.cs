@@ -26,7 +26,13 @@ public partial class MainWindow : Window
     bool _queueRunning;
     /// <summary>True from Pause until Resume. Nothing in the queue starts meanwhile.</summary>
     bool _paused;
+    /// <summary>True while the message at the top says that the queue is paused, so that it goes when the pause ends.</summary>
+    bool _saysPaused;
     readonly Notifier _notifier;
+    /// <summary>The pause before each playlist video. Without it YouTube can block a long playlist partway.</summary>
+    static readonly TimeSpan Gap = TimeSpan.FromSeconds(8);
+    /// <summary>When the queue's last download ended, or null before the first.</summary>
+    DateTime? _lastEnded;
 
     MediaInfo? _video;
     PlaylistInfo? _playlist;
@@ -518,7 +524,7 @@ public partial class MainWindow : Window
         ShowAdded("Added to the queue.");
     }
 
-    void ShowAdded(string text, string tip = "") => ShowMessage(text + (_paused ? " The queue is paused, so press Resume to start." : tip));
+    void ShowAdded(string text, string tip = "") => ShowMessage(text + (_paused ? " The queue is paused, so press Resume to start." : tip), saysPaused: _paused);
 
     // ---- Several sections of one video ----
 
@@ -570,7 +576,10 @@ public partial class MainWindow : Window
 
     void SaveQueue()
     {
-        _slot?.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job with { Partial = i.Partial.Folder, Paused = _paused }));
+        _slot?.Save(_queue.Where(i => !i.IsFinished || i.State == QueueState.Failed).Select(i => i.Job with
+        {
+            Partial = i.Partial.Folder, Paused = _paused, Failed = i.State == QueueState.Failed ? i.Status : null,
+        }));
     }
 
     void RestoreQueue()
@@ -580,11 +589,14 @@ public partial class MainWindow : Window
         if (saved.Count == 0) return;
         _paused = saved.Any(job => job.Paused);
         var items = saved.Select(job => new QueueItem { Job = job, Partial = new PartialDownload { Folder = job.Partial } }).ToList();
-        if (_paused)
-            foreach (var item in items.Where(i => i.Partial.Folder is not null)) item.Set(QueueState.Paused, "Paused");
+        foreach (var item in items)
+        {
+            if (item.Job.Failed is { } why) item.Set(QueueState.Failed, why);
+            else if (_paused && item.Partial.Folder is not null) item.Set(QueueState.Paused, "Paused");
+        }
+        int failed = items.Count(i => i.State == QueueState.Failed);
         Enqueue(items);
-        string count = saved.Count == 1 ? "1 download" : $"{saved.Count} downloads";
-        ShowMessage(_paused ? $"The queue is still paused, with {count} in it. Press Resume to continue." : $"Continuing {count} from last time.");
+        ShowMessage(QueueSummary.DescribeRestored(items.Count - failed, failed, _paused), saysPaused: _paused);
     }
 
     // ---- New versions ----
@@ -675,6 +687,12 @@ public partial class MainWindow : Window
                 {
                     var job = item.Job;
                     string? note = null;
+                    // A video that was loaded in the window has been read already, so it can start at once.
+                    if (item.Request is null && job.Aired is null && _lastEnded + Gap - DateTime.UtcNow is { } wait && wait > TimeSpan.Zero)
+                    {
+                        item.Set(QueueState.Running, "Starting in a few seconds…");
+                        await Task.Delay(wait < Gap ? wait : Gap, token);
+                    }
                     if (job.Aired is { } aired)
                     {
                         var result = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
@@ -712,6 +730,15 @@ public partial class MainWindow : Window
                     item.DiscardPartial(); // There is one when Cancel was pressed while it was still pausing.
                     item.Set(QueueState.Cancelled, "Cancelled");
                 }
+                catch (Exception ex) when (ErrorText.HitsEveryVideo(ex) && _queue.Any(i => i.State == QueueState.Waiting))
+                {
+                    // The rest would fail the same way, so all of it waits until the cause is gone.
+                    var why = Explain(ex);
+                    _paused = true;
+                    item.Set(QueueState.Paused, why);
+                    ShowMessage($"The queue is paused. {why.Replace("try again", "press Resume")}", error: true, saysPaused: true);
+                    _notifier.Show("Downloads paused", why);
+                }
                 catch (Exception ex)
                 {
                     // Whatever went wrong, only this download fails; the rest of the queue goes on.
@@ -723,6 +750,7 @@ public partial class MainWindow : Window
                     item.Cts.Dispose();
                     item.Cts = null;
                     item.Partial.KeepWhenStopped = false;
+                    _lastEnded = DateTime.UtcNow;
                     UpdateQueueHeader();
                 }
             }
@@ -797,6 +825,7 @@ public partial class MainWindow : Window
         int paused = _queue.Count(i => i.State == QueueState.Paused);
         // With nothing left to resume, the next download should start by itself again.
         if (waiting + running + paused == 0) _paused = false;
+        if (!_paused && _saysPaused) ShowMessage("");
         var parts = new List<string>();
         if (_paused) parts.Add($"paused, {waiting + running + paused} left");
         else
@@ -1020,8 +1049,6 @@ public partial class MainWindow : Window
             }
         }
         _cts?.Cancel();
-        // Failed downloads aren't remembered, so what they left behind has no more use.
-        foreach (var item in _queue.Where(i => i.IsFinished && i.Partial.Folder is not null)) WorkFolder.Discard(item.Job.Folder, item.Partial.Folder!);
         base.OnClosing(e);
     }
 
@@ -1047,8 +1074,9 @@ public partial class MainWindow : Window
         if (fraction is double f) Progress.Value = f;
     }
 
-    void ShowMessage(string text, bool error = false)
+    void ShowMessage(string text, bool error = false, bool saysPaused = false)
     {
+        _saysPaused = saysPaused;
         MessageText.Text = text;
         MessageText.Tag = error;
         MessageText.Foreground = error ? System.Windows.Media.Brushes.Firebrick : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x66, 0x66, 0x66));
@@ -1072,10 +1100,10 @@ public partial class MainWindow : Window
     /// <summary>Says what went wrong in terms of what the user can do about it.</summary>
     string Explain(Exception ex) => ex switch
     {
-        DirectoryNotFoundException => "Can't reach the save folder",
+        DirectoryNotFoundException => "Can't reach the save folder. Check that its drive is connected, then try again.",
         OperationCanceledException => "There was no answer in time. Check your connection and try again.",
         System.Text.Json.JsonException => "YouTube's answer couldn't be read. Try again.",
-        ToolException or ArgumentException or IOException or UnauthorizedAccessException => ErrorText.Friendly(ex.Message, _settings.SignIn),
+        ToolException or ArgumentException or IOException or UnauthorizedAccessException => ErrorText.Friendly(ex, _settings.SignIn),
         _ => $"Something unexpected went wrong: {ex.Message}",
     };
 }

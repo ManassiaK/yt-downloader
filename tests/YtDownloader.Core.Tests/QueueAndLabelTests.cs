@@ -113,6 +113,61 @@ public sealed class QueueAndLabelTests : IDisposable
         Assert.False(old.Paused);
     }
 
+    [Fact]
+    public void A_failed_download_is_remembered_with_its_reason()
+    {
+        var path = Path.Combine(_dir, "queue.json");
+        SavedDownload[] items = [new("a", "d", @"C:\x", "https://a", QualityPreference.Best, Partial: ".partial-1", Failed: "This video is private.")];
+        QueueStore.Save(items, path);
+        Assert.Equal(items, QueueStore.Load(path));
+    }
+
+    [Fact]
+    public void What_is_brought_back_is_summed_up()
+    {
+        Assert.Equal("Continuing 1 download from last time.", QueueSummary.DescribeRestored(1, 0, false));
+        Assert.Equal("Continuing 2 downloads from last time. 1 download failed and can be retried.", QueueSummary.DescribeRestored(2, 1, false));
+        Assert.Equal("The queue is still paused, with 2 downloads in it. Press Resume to continue.", QueueSummary.DescribeRestored(2, 0, true));
+        Assert.Equal("3 downloads failed last time. Press Retry failed to try again.", QueueSummary.DescribeRestored(0, 3, false));
+    }
+
+    // ---- Failures that would hit the whole queue ----
+
+    [Theory]
+    [InlineData("ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication.", "YouTube is checking for bots.")]
+    [InlineData("ERROR: [youtube] abc: Video unavailable. This content isn't available, try again later. The current session has been rate-limited by YouTube for up to an hour. It is recommended to use `-t sleep` to add a delay", "YouTube has had too many requests")]
+    [InlineData("ERROR: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)", "YouTube has had too many requests")]
+    [InlineData("ERROR: [youtube] abc: Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' ([Errno 11001] getaddrinfo failed)", "There's no connection")]
+    [InlineData("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full.")]
+    [InlineData("ERROR: could not find firefox cookies database in 'C:/x'", "The sign-in couldn't be read.")]
+    [InlineData("Your cookies file is missing. Pick it again under Sign in.", "Your cookies file is missing.")]
+    [InlineData("Couldn't start yt-dlp.exe. Check that it's installed.", "Couldn't start yt-dlp.exe.")]
+    public void A_cause_that_hits_every_video_stops_the_queue(string message, string shown)
+    {
+        Assert.True(ErrorText.HitsEveryVideo(new ToolException(message)));
+        Assert.StartsWith(shown, ErrorText.Friendly(message));
+    }
+
+    [Theory]
+    [InlineData("ERROR: [youtube] abc: Private video. Sign in if you've been granted access to this video. Use --cookies-from-browser or --cookies for the authentication.")]
+    [InlineData("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.")]
+    [InlineData("ERROR: [youtube] abc: Join this channel to get access to members-only content like this video, and other exclusive perks.")]
+    [InlineData("ERROR: [youtube] abc: Video unavailable. This video has been removed by the uploader")]
+    [InlineData("ERROR: unable to download video data: HTTP Error 403: Forbidden")]
+    [InlineData("This link isn't a single video.")]
+    public void A_cause_in_one_video_does_not_stop_the_queue(string message) =>
+        Assert.False(ErrorText.HitsEveryVideo(new ToolException(message)));
+
+    [Fact]
+    public void A_full_disk_or_missing_folder_is_recognized_in_any_language()
+    {
+        var full = new IOException("Es steht nicht genug Speicherplatz auf dem Datenträger zur Verfügung.", unchecked((int)0x80070070));
+        Assert.True(ErrorText.HitsEveryVideo(full));
+        Assert.StartsWith("The disk is full.", ErrorText.Friendly(full));
+        Assert.True(ErrorText.HitsEveryVideo(new DirectoryNotFoundException()));
+        Assert.False(ErrorText.HitsEveryVideo(new IOException("The file is in use.")));
+    }
+
     // ---- Labels ----
 
     [Fact]
