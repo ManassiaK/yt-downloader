@@ -50,8 +50,8 @@ public sealed class YtDlpClient(ToolPaths tools)
     }
 }
 
-/// <summary>Downloads a whole video or a section of one, without re-encoding unless asked.</summary>
-public sealed class Downloader(ToolPaths tools)
+/// <summary>Downloads a whole video, or only the section that is wanted, without re-encoding unless asked.</summary>
+public sealed class Downloader(ToolPaths tools, HttpClient http)
 {
     /// <summary>The fetched video and audio, not joined yet, and the time in the video at which they start.</summary>
     sealed record Streams(string? Video, string? Audio, double Start);
@@ -76,31 +76,37 @@ public sealed class Downloader(ToolPaths tools)
         }
     }
 
-    /// <summary>Names the exact streams of a download, so that kept files are only ever continued with the same ones.</summary>
+    /// <summary>
+    /// Names the exact streams of a download, so that kept files are only ever continued with the same
+    /// ones. "pieces" sets them apart from what earlier versions kept, which fetched whole streams in order.
+    /// </summary>
     static string Describe(DownloadRequest request) =>
-        string.Join(' ', new[] { request.Quality.Video, request.Quality.Audio }.OfType<StreamFormat>().Select(s => $"{s.Id}:{s.FileSize}").Prepend(request.Info.Id));
+        string.Join(' ', Formats(request).Select(s => $"{s.Id}:{s.FileSize}").Prepend(request.Info.Id).Prepend("pieces"));
+
+    static IEnumerable<StreamFormat> Formats(DownloadRequest request) =>
+        new[] { request.Quality.Video, request.Quality.Audio }.OfType<StreamFormat>();
 
     async Task<DownloadResult> RunAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         var q = request.Quality;
         var range = request.Range;
         progress?.Report(new DownloadProgress(DownloadStage.Starting));
-        Streams? streams = null;
-
-        // A short section of a long video: fetch only that slice. If that fails, download all of it and cut.
-        if (q.Video is not null && !work.HasStreams && CutPlanner.ShouldFetchSlice(range, q.EstimateBytes(request.Info.Duration ?? 0)))
+        Streams streams;
+        try
         {
-            try { streams = await FetchSliceAsync(request, range!, work.FullName, progress, ct); }
-            catch (ToolException) { work.Clear(); }
+            streams = await FetchAsync(request, work, fetched, progress, ct);
         }
-        if (streams is null)
+        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex) && !PieceFile.AnyStarted(work.Streams))
         {
-            await FetchAllAsync(request, work.Streams, progress, ct);
+            // Nothing came through this way, so yt-dlp gets to try its own.
+            work.Clear();
+            PieceFile.DeleteAll(work.Streams);
+            await FetchWithYtDlpAsync(request, work.Streams, progress, ct);
             fetched();
             var video = q.Video is null ? null : Find(work.Streams, q.Video.Id);
             var audio = q.Audio is null ? null : Find(work.Streams, q.Audio.Id);
             if (range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(video, audio, range, request.Cut, work.FullName, ct);
+            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(video, audio, range, request.Cut, work.FullName, null, ct);
         }
 
         string? subtitles = null, subtitleNote = null;
@@ -124,8 +130,76 @@ public sealed class Downloader(ToolPaths tools)
     /// <summary>How much of the progress bar the download itself takes; the rest is cutting and joining.</summary>
     const double DownloadShare = 0.95;
 
-    /// <summary>Downloads the streams from beginning to end, each as its own file, continuing any that are partly there.</summary>
-    async Task FetchAllAsync(DownloadRequest request, string folder, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    /// <summary>
+    /// Fetches the streams over many connections, continuing what is there already. Of a section, only
+    /// the bytes that hold it are fetched.
+    /// </summary>
+    async Task<Streams> FetchAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        var formats = Formats(request).ToList();
+        var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, request.Info.Url, formats.Select(f => f.Id), c));
+        string? PathOf(StreamFormat? f) => f is null ? null : Path.Combine(work.Streams, $"{f.Id}.{f.Ext}{PieceFile.Extension}");
+        string? video = PathOf(request.Quality.Video), audio = PathOf(request.Quality.Audio);
+
+        if (request.Range is { } range)
+        {
+            var parts = await Task.WhenAll(formats.Select(f => FindPartAsync(address(f.Id), f, range, ct)));
+            await FetchPartsAsync(formats.Select((f, i) => (PathOf(f)!, address(f.Id), parts[i])).ToList(), progress, ct);
+            progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
+            try
+            {
+                var cut = await CutAsync(video, audio, range, request.Cut, work.FullName, request.Info.Duration ?? range.End, ct);
+                fetched();
+                return cut;
+            }
+            // The index didn't tell the truth. With the rest of the streams the section is there for certain.
+            catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex)) { work.Clear(); }
+        }
+
+        await FetchPartsAsync(formats.Select(f => (PathOf(f)!, address(f.Id), ByteRange.All)).ToList(), progress, ct);
+        fetched();
+        if (request.Range is null) return new Streams(video, audio, 0);
+        progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
+        return await CutAsync(video, audio, request.Range, request.Cut, work.FullName, null, ct);
+    }
+
+    /// <summary>Finds the bytes of a stream that hold a section. All of them when that can't be told.</summary>
+    async Task<ByteRange> FindPartAsync(AddressSource source, StreamFormat format, TimeRange range, CancellationToken ct)
+    {
+        StreamAddress? address = null;
+        for (int attempt = 1; attempt <= 2; attempt++)
+        {
+            address = await source(address, ct);
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.PlaceProbeArgs(address, !format.HasVideo, range), ct: limit.Token);
+                if (probe.ExitCode == 0) return CutPlanner.ParsePlaces(probe.StdOut, range);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        }
+        return ByteRange.All;
+    }
+
+    async Task FetchPartsAsync(IReadOnlyList<(string Path, AddressSource Address, ByteRange Part)> streams, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        var files = new List<PieceFile>();
+        try
+        {
+            foreach (var s in streams) files.Add(await PieceFile.OpenAsync(http, s.Address, s.Path, ct));
+            var counts = files.Select((f, i) => f.Count(streams[i].Part)).ToList();
+            var meter = new ProgressMeter(counts.Sum(c => c.Done), counts.Sum(c => c.Total), DownloadShare, progress);
+            for (int i = 0; i < files.Count; i++) await files[i].FetchAsync(streams[i].Part, meter.Add, ct);
+        }
+        finally
+        {
+            foreach (var f in files) f.Dispose();
+        }
+    }
+
+    /// <summary>Has yt-dlp download the streams from beginning to end, each as its own file, continuing any that are partly there.</summary>
+    async Task FetchWithYtDlpAsync(DownloadRequest request, string folder, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         var q = request.Quality;
         List<string> args =
@@ -155,83 +229,38 @@ public sealed class Downloader(ToolPaths tools)
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 
-    /// <summary>Asks yt-dlp for fresh stream addresses, then has ffmpeg read only the section from them.</summary>
-    async Task<Streams> FetchSliceAsync(DownloadRequest request, TimeRange range, string work, IProgress<DownloadProgress>? progress, CancellationToken ct)
-    {
-        var q = request.Quality;
-        var sources = await StreamSources.GetAsync(tools, request.Info.Url, new[] { q.Video!.Id, q.Audio?.Id }.OfType<string>(), ct);
-        if (!sources.TryGetValue(q.Video.Id, out var video)) throw new ToolException("The video stream's address wasn't returned.");
-        (string Url, IReadOnlyDictionary<string, string> Headers)? audio = null;
-        if (q.Audio is not null)
-        {
-            if (!sources.TryGetValue(q.Audio.Id, out var a)) throw new ToolException("The audio stream's address wasn't returned.");
-            audio = a;
-        }
-
-        long expected = Math.Max(1, (long)((q.Video.BitrateKbps ?? 0) * 125 * range.Length));
-        long lastBytes = 0;
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        double lastTime = 0;
-        void OnLine(string line)
-        {
-            if (CutPlanner.ParseProgressSize(line) is not long bytes) return;
-            double now = clock.Elapsed.TotalSeconds;
-            double? speed = now - lastTime > 0.2 ? (bytes - lastBytes) / (now - lastTime) : null;
-            lastBytes = bytes;
-            lastTime = now;
-            double fraction = Math.Min(1, bytes / (double)expected) * DownloadShare;
-            TimeSpan? eta = speed > 0 && expected > bytes ? TimeSpan.FromSeconds((expected - bytes) / speed.Value) : null;
-            progress?.Report(new DownloadProgress(DownloadStage.Downloading, fraction, speed, eta));
-        }
-
-        var cutVideo = Path.Combine(work, "cut-video.mkv");
-        double from = range.Start;
-        if (request.Cut == CutMode.Exact)
-        {
-            await Ffmpeg(CutPlanner.SliceExactVideoArgs(video.Url, video.Headers, cutVideo, range), ct, OnLine);
-        }
-        else
-        {
-            await Ffmpeg(CutPlanner.SliceVideoArgs(video.Url, video.Headers, cutVideo, range), ct, OnLine);
-            var start = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.StartTimeProbeArgs(cutVideo), ct: ct);
-            if (start.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(start.StdErr));
-            from = CutPlanner.ParseStartTime(start.StdOut, range.Start);
-        }
-        if (!File.Exists(cutVideo) || new FileInfo(cutVideo).Length == 0) throw new ToolException("The slice came back empty.");
-        if (audio is null) return new Streams(cutVideo, null, from);
-
-        progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-        var cutAudio = Path.Combine(work, "cut-audio.mka");
-        await Ffmpeg(CutPlanner.SliceAudioArgs(audio.Value.Url, audio.Value.Headers, cutAudio, from, range.End), ct);
-        return new Streams(cutVideo, cutAudio, from);
-    }
-
     /// <summary>Cuts the downloaded streams. A lossless cut can start a little before the time that was asked for.</summary>
-    async Task<Streams> CutAsync(string? video, string? audio, TimeRange range, CutMode mode, string work, CancellationToken ct)
+    /// <param name="length">
+    /// The video's length when only a part of the streams was fetched. The cuts are then checked, and
+    /// one that isn't complete is an error.
+    /// </param>
+    async Task<Streams> CutAsync(string? video, string? audio, TimeRange range, CutMode mode, string work, double? length, CancellationToken ct)
     {
         double from = range.Start;
         string? cutVideo = null, cutAudio = null;
         if (video is not null)
         {
             cutVideo = Path.Combine(work, "cut-video.mkv");
-            if (mode == CutMode.Exact)
-            {
-                await Ffmpeg(CutPlanner.ExactVideoArgs(video, cutVideo, range), ct);
-            }
-            else
-            {
-                await Ffmpeg(CutPlanner.LosslessVideoArgs(video, cutVideo, range), ct);
-                var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.StartTimeProbeArgs(cutVideo), ct: ct);
-                if (probe.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
-                from = CutPlanner.ParseStartTime(probe.StdOut, range.Start);
-            }
+            bool exact = mode == CutMode.Exact;
+            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, range) : CutPlanner.LosslessVideoArgs(video, cutVideo, range), ct);
+            var span = await SpanAsync(cutVideo, ct);
+            // A lossless cut keeps the video's own times, so its "duration" is the time it ends at.
+            if (length is double all) CutPlanner.CheckComplete(span, exact ? 0 : range.Start, Math.Min(range.End, all) - (exact ? range.Start : 0));
+            if (!exact) from = CutPlanner.ParseStartTime(span, range.Start);
         }
         if (audio is not null)
         {
             cutAudio = Path.Combine(work, "cut-audio.mka");
             await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, range.End), ct);
+            if (length is double all) CutPlanner.CheckComplete(await SpanAsync(cutAudio, ct), 0, Math.Min(range.End, all) - from);
         }
         return new Streams(cutVideo, cutAudio, from);
+    }
+
+    async Task<string> SpanAsync(string file, CancellationToken ct)
+    {
+        var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.SpanProbeArgs(file), ct: ct);
+        return probe.ExitCode == 0 ? probe.StdOut : throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
     }
 
     /// <summary>Makes an .srt in the work folder, timed to match the video. Returns a note instead of failing the download.</summary>
@@ -265,9 +294,9 @@ public sealed class Downloader(ToolPaths tools)
         }
     }
 
-    async Task Ffmpeg(string[] args, CancellationToken ct, Action<string>? onStdOutLine = null)
+    async Task Ffmpeg(string[] args, CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, onStdOutLine, ct: ct);
+        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, ct: ct);
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 

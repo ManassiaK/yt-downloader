@@ -17,7 +17,7 @@ public sealed class WorkFolder : IAsyncDisposable
     /// <summary>Leaves the files where they are instead of deleting them.</summary>
     public bool Keep { get; set; }
 
-    /// <summary>Whole streams as yt-dlp fetches them. Only these are worth keeping when a download is stopped.</summary>
+    /// <summary>The streams as they come from YouTube, not cut or joined. Only these are worth keeping when a download is stopped.</summary>
     public string Streams => Directory.CreateDirectory(PathOf("streams")).FullName;
 
     public bool HasStreams => Directory.Exists(PathOf("streams")) && Directory.EnumerateFiles(PathOf("streams")).Any();

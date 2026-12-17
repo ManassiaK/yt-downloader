@@ -20,16 +20,24 @@ public static class CutPlanner
         "-to", Timecode.ForTool(range.End), "-map", "0:v:0", "-c", "copy", output,
     ];
 
-    /// <summary>ffprobe arguments that print the time a cut video really starts at.</summary>
-    public static string[] StartTimeProbeArgs(string file) =>
-        ["-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0", file];
+    /// <summary>ffprobe arguments that print the time a file starts at and its duration, as "start,duration".</summary>
+    public static string[] SpanProbeArgs(string file) =>
+        ["-v", "error", "-show_entries", "format=start_time,duration", "-of", "csv=p=0", file];
 
-    /// <summary>Reads ffprobe's start time. Falls back to the requested start if it is missing or implausible.</summary>
-    public static double ParseStartTime(string ffprobeOutput, double requestedStart)
+    static double Field(string ffprobeOutput, int index) =>
+        double.TryParse(ffprobeOutput.Trim().Split(',').ElementAtOrDefault(index), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) ? n : double.NaN;
+
+    /// <summary>Reads the start time. Falls back to the requested start if it is missing or implausible.</summary>
+    public static double ParseStartTime(string span, double requestedStart)
     {
-        var text = ffprobeOutput.Trim().TrimEnd(',');
-        bool ok = double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var t);
-        return ok && t >= 0 && t <= requestedStart + 0.05 ? t : requestedStart;
+        double t = Field(span, 0);
+        return t >= 0 && t <= requestedStart + 0.05 ? t : requestedStart;
+    }
+
+    /// <summary>Throws when a cut starts too late or stops too early. A stream can be a little shorter than its video.</summary>
+    public static void CheckComplete(string span, double start, double duration)
+    {
+        if (!(Field(span, 0) <= start + 1 && Field(span, 1) >= duration - 5)) throw new ToolException("Part of the section is missing.");
     }
 
     /// <summary>Re-encodes video so it starts on the exact requested frame.</summary>
@@ -40,67 +48,53 @@ public static class CutPlanner
         "-c:v", "libx264", "-crf", "16", "-preset", "medium", output,
     ];
 
-    /// <summary>Stream-copies audio from an exact time. Reads from the file's start, which is cheap for audio.</summary>
+    /// <summary>
+    /// Stream-copies audio from an exact time. The first seek is coarse and lands up to 30 seconds
+    /// early; the second trims to the exact time, so nothing far from the section is read.
+    /// </summary>
     public static string[] AudioArgs(string input, string output, double from, double end) =>
     [
-        "-v", "error", "-y", "-i", input, "-ss", Timecode.ForTool(from),
-        "-t", Timecode.ForTool(end - from), "-map", "0:a:0", "-c", "copy", output,
-    ];
-
-    // ---- Fetching only a slice, straight from the stream's address ----
-
-    /// <summary>
-    /// True when fetching just the section should beat downloading the whole video and cutting it.
-    /// YouTube paces a slice at a little over playback speed, so a slice takes about as long as
-    /// it plays, while a full download runs at 15 MB/s or more. The slice wins for a short
-    /// section of a large video, and loses when the whole video is small.
-    /// </summary>
-    public static bool ShouldFetchSlice(TimeRange? range, long wholeVideoBytes)
-    {
-        if (range is null || wholeVideoBytes <= 0) return false;
-        // Measured: a slice takes about its own playing time plus 20 seconds to get going.
-        double sliceSeconds = range.Length * 1.1 + 20;
-        double fullSeconds = wholeVideoBytes / 15e6 + 10;
-        return sliceSeconds < fullSeconds;
-    }
-
-    static List<string> RemoteStart(IReadOnlyDictionary<string, string> headers)
-    {
-        var args = new List<string> { "-v", "error", "-y" };
-        if (headers.Count > 0)
-        {
-            args.Add("-headers");
-            args.Add(string.Concat(headers.Select(h => $"{h.Key}: {h.Value}\r\n")));
-        }
-        return args;
-    }
-
-    /// <summary>Like LosslessVideoArgs, but reads the range over the network and reports progress on stdout.</summary>
-    public static string[] SliceVideoArgs(string url, IReadOnlyDictionary<string, string> headers, string output, TimeRange range) =>
-    [
-        .. RemoteStart(headers), "-ss", Timecode.ForTool(range.Start), "-copyts", "-i", url,
-        "-to", Timecode.ForTool(range.End), "-map", "0:v:0", "-c", "copy", "-progress", "pipe:1", "-nostats", output,
-    ];
-
-    /// <summary>Like ExactVideoArgs, but reads the range over the network.</summary>
-    public static string[] SliceExactVideoArgs(string url, IReadOnlyDictionary<string, string> headers, string output, TimeRange range) =>
-    [
-        .. RemoteStart(headers), "-ss", Timecode.ForTool(range.Start), "-i", url,
-        "-t", Timecode.ForTool(range.Length), "-map", "0:v:0",
-        "-c:v", "libx264", "-crf", "16", "-preset", "medium", "-progress", "pipe:1", "-nostats", output,
-    ];
-
-    /// <summary>
-    /// Fetches audio for the range over the network. The first seek is coarse and lands up to
-    /// 30 seconds early; the second trims to the exact time, so only a little extra is fetched.
-    /// </summary>
-    public static string[] SliceAudioArgs(string url, IReadOnlyDictionary<string, string> headers, string output, double from, double end) =>
-    [
-        .. RemoteStart(headers), "-ss", Timecode.ForTool(Math.Max(0, from - 30)), "-copyts", "-i", url,
+        "-v", "error", "-y", "-ss", Timecode.ForTool(Math.Max(0, from - 30)), "-copyts", "-i", input,
         "-ss", Timecode.ForTool(from), "-to", Timecode.ForTool(end), "-map", "0:a:0", "-c", "copy", output,
     ];
 
-    /// <summary>Reads the bytes written so far from one line of ffmpeg's "-progress" output.</summary>
-    public static long? ParseProgressSize(string line) =>
-        line.StartsWith("total_size=", StringComparison.Ordinal) && long.TryParse(line.AsSpan(11), out var n) ? n : null;
+    // ---- Finding a section in a stream that isn't downloaded yet ----
+
+    /// <summary>How much earlier than asked to begin. Sound is small, and has to reach back to wherever the picture starts.</summary>
+    static double LeadIn(bool sound) => sound ? 300 : 10;
+
+    /// <summary>
+    /// ffprobe arguments that print the time and place of the packets a seek lands on: one before the
+    /// section, and two after it, in case the keyframes are far apart.
+    /// </summary>
+    public static string[] PlaceProbeArgs(StreamAddress address, bool sound, TimeRange range)
+    {
+        double[] times = [Math.Max(0, range.Start - LeadIn(sound)), range.End + 10, range.End + 60];
+        string[] headers = address.Headers.Count == 0 ? [] : ["-headers", string.Concat(address.Headers.Select(h => $"{h.Key}: {h.Value}\r\n"))];
+        return
+        [
+            "-v", "error", .. headers, "-select_streams", sound ? "a:0" : "v:0",
+            "-read_intervals", string.Join(',', times.Select(t => Timecode.ForTool(t) + "%+#1")),
+            "-show_entries", "packet=pts_time,pos", "-of", "csv=p=0", address.Url,
+        ];
+    }
+
+    /// <summary>
+    /// Reads from that which bytes hold the section. Where the answer isn't clear, the part reaches to
+    /// the beginning or the end of the stream, so that it always holds at least the section.
+    /// </summary>
+    public static ByteRange ParsePlaces(string ffprobeOutput, TimeRange range)
+    {
+        const long Spare = 1 << 20;
+        var packets = new List<(double Time, long Place)>();
+        foreach (var line in ffprobeOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var parts = line.Split(',');
+            if (parts.Length >= 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var time)
+                && long.TryParse(parts[1], out var place)) packets.Add((time, place));
+        }
+        var before = packets.Where(p => p.Time <= range.Start).Select(p => p.Place).DefaultIfEmpty(0).Max();
+        var after = packets.Where(p => p.Time >= range.End).Select(p => p.Place).DefaultIfEmpty(long.MaxValue - Spare).Min();
+        return new ByteRange(Math.Max(0, before - Spare), after + Spare);
+    }
 }

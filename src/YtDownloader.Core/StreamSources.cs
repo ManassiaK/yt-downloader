@@ -3,7 +3,7 @@ namespace YtDownloader.Core;
 /// <summary>Fresh addresses of a video's streams, for reading them without yt-dlp.</summary>
 public static class StreamSources
 {
-    public static async Task<Dictionary<string, (string Url, IReadOnlyDictionary<string, string> Headers)>> GetAsync(
+    public static async Task<Dictionary<string, StreamAddress>> GetAsync(
         ToolPaths tools, string url, IEnumerable<string> formatIds, CancellationToken ct, string[]? extraArgs = null)
     {
         string[] args =
@@ -17,9 +17,9 @@ public static class StreamSources
     }
 
     /// <summary>Reads "format id, address, headers as JSON" lines, separated by tabs.</summary>
-    public static Dictionary<string, (string Url, IReadOnlyDictionary<string, string> Headers)> Parse(string output)
+    public static Dictionary<string, StreamAddress> Parse(string output)
     {
-        var result = new Dictionary<string, (string, IReadOnlyDictionary<string, string>)>();
+        var result = new Dictionary<string, StreamAddress>();
         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var parts = line.Split('\t');
@@ -35,8 +35,40 @@ public static class StreamSources
                 }
                 catch (System.Text.Json.JsonException) { }
             }
-            result[parts[0]] = (parts[1], headers);
+            result[parts[0]] = new StreamAddress(parts[1], headers);
         }
         return result;
+    }
+
+    public static HttpRequestMessage Request(string url, IReadOnlyDictionary<string, string> headers)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, url);
+        // No Accept-Encoding: the bytes are used as they come.
+        foreach (var h in headers.Where(h => !h.Key.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)))
+            request.Headers.TryAddWithoutValidation(h.Key, h.Value);
+        return request;
+    }
+
+    /// <summary>
+    /// Keeps the addresses of one video's streams, and asks for new ones when one is refused. Many
+    /// connections can find that out at the same time; they share one new set.
+    /// </summary>
+    public static Func<string, AddressSource> Renewing(Func<CancellationToken, Task<Dictionary<string, StreamAddress>>> get)
+    {
+        var gate = new SemaphoreSlim(1, 1);
+        Dictionary<string, StreamAddress>? current = null;
+        return id => async (refused, ct) =>
+        {
+            await gate.WaitAsync(ct);
+            try
+            {
+                if (current is null || (refused is not null && ReferenceEquals(current.GetValueOrDefault(id), refused))) current = await get(ct);
+                return current.GetValueOrDefault(id) ?? throw new ToolException("The stream's address wasn't returned.");
+            }
+            finally
+            {
+                gate.Release();
+            }
+        };
     }
 }

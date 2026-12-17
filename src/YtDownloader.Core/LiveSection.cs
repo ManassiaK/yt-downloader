@@ -113,7 +113,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
     {
         try
         {
-            using var request = Request(address, headers);
+            using var request = StreamSources.Request(address, headers);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
             double? Value(string name) => response.Headers.TryGetValues(name, out var v)
@@ -131,7 +131,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
         {
             try
             {
-                using var request = Request(address, headers);
+                using var request = StreamSources.Request(address, headers);
                 using var response = await http.SendAsync(request, ct);
                 response.EnsureSuccessStatusCode();
                 var data = await response.Content.ReadAsByteArrayAsync(ct);
@@ -141,14 +141,5 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
             if (attempt == 4) throw new ToolException("Part of that section isn't available. Streams go back at most 120 hours, some less.");
             await Task.Delay(attempt * 1000, ct);
         }
-    }
-
-    static HttpRequestMessage Request(string address, IReadOnlyDictionary<string, string> headers)
-    {
-        var request = new HttpRequestMessage(HttpMethod.Get, address);
-        // No Accept-Encoding: the pieces are used byte for byte.
-        foreach (var h in headers.Where(h => !h.Key.Equals("Accept-Encoding", StringComparison.OrdinalIgnoreCase)))
-            request.Headers.TryAddWithoutValidation(h.Key, h.Value);
-        return request;
     }
 }

@@ -31,6 +31,34 @@ public static class ProgressLine
         double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
 }
 
+/// <summary>Turns bytes that come in from many connections into progress, with the speed of the last few seconds.</summary>
+/// <param name="share">How much of the whole job this is.</param>
+public sealed class ProgressMeter(long done, long total, double share, IProgress<DownloadProgress>? progress)
+{
+    static readonly TimeSpan Window = TimeSpan.FromSeconds(5), Interval = TimeSpan.FromMilliseconds(250);
+    readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+    readonly Queue<(TimeSpan Time, long Done)> _recent = new([(TimeSpan.Zero, done)]);
+    readonly Lock _lock = new();
+    TimeSpan _shown = -Interval;
+
+    public void Add(int bytes)
+    {
+        lock (_lock)
+        {
+            done += bytes;
+            var now = _clock.Elapsed;
+            if (now - _shown < Interval) return;
+            _shown = now;
+            while (_recent.Count > 1 && now - _recent.Peek().Time > Window) _recent.Dequeue();
+            var (since, before) = _recent.Peek();
+            _recent.Enqueue((now, done));
+            double speed = Math.Max(0, (done - before) / Math.Max(0.1, (now - since).TotalSeconds));
+            progress?.Report(new DownloadProgress(DownloadStage.Downloading, total > 0 ? Math.Clamp(done / (double)total, 0, 1) * share : null,
+                speed, speed > 0 ? TimeSpan.FromSeconds((total - done) / speed) : null));
+        }
+    }
+}
+
 public static class FileNames
 {
     /// <summary>Turns a video title into a safe Windows file name, with the range appended for sections.</summary>

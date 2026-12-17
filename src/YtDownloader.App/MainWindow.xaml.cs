@@ -909,7 +909,7 @@ public partial class MainWindow : Window
     {
         if (ToolsWithSignIn is not { } tools) return;
         _client = new YtDlpClient(tools);
-        _downloader = new Downloader(tools);
+        _downloader = new Downloader(tools, Http);
         _recorder = new LiveRecorder(tools);
     }
 
