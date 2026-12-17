@@ -20,6 +20,15 @@ public abstract class Observable : INotifyPropertyChanged
     protected void Raise(string? name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 }
 
+/// <summary>The text colours set from code, taken from the app's theme so that they stay readable on its background.</summary>
+static class ThemeBrushes
+{
+    public static Brush Quiet => Find("TextFillColorSecondaryBrush");
+    public static Brush Error => Find("SystemFillColorCriticalBrush");
+
+    static Brush Find(string key) => (Brush)Application.Current.FindResource(key);
+}
+
 /// <summary>One row of the quality list.</summary>
 public sealed class QualityRow(QualityOption option) : Observable
 {
@@ -33,9 +42,6 @@ public sealed class QualityRow(QualityOption option) : Observable
 /// <summary>One video of a playlist, with its own optional section.</summary>
 public sealed class PlaylistRow(PlaylistEntry entry) : Observable
 {
-    static readonly Brush Normal = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
-    public static readonly Brush ErrorBrush = new SolidColorBrush(Color.FromRgb(0xB3, 0x26, 0x1E));
-
     bool _selected;
     string _start = "", _end = "";
     // A stream can have ended by the time the queue reaches it, so these can still be ticked.
@@ -49,7 +55,7 @@ public sealed class PlaylistRow(PlaylistEntry entry) : Observable
     public string Start { get => _start; set => Set(ref _start, value); }
     public string End { get => _end; set => Set(ref _end, value); }
     public string Status { get => _status; private set => Set(ref _status, value); }
-    public Brush StatusBrush => _failed ? ErrorBrush : Normal;
+    public Brush StatusBrush => _failed ? ThemeBrushes.Error : ThemeBrushes.Quiet;
 
     public void SetStatus(string text, bool failed = false)
     {
@@ -67,8 +73,6 @@ public enum QueueState { Waiting, Running, Paused, Done, Failed, Cancelled }
 /// <summary>One download waiting in, running in, or finished by the queue.</summary>
 public sealed class QueueItem : Observable
 {
-    static readonly Brush Normal = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
-
     QueueState _state = QueueState.Waiting;
     string _status = "Waiting";
 
@@ -94,7 +98,7 @@ public sealed class QueueItem : Observable
 
     public QueueState State => _state;
     public string Status => _status;
-    public Brush StatusBrush => _state == QueueState.Failed ? PlaylistRow.ErrorBrush : Normal;
+    public Brush StatusBrush => _state == QueueState.Failed ? ThemeBrushes.Error : ThemeBrushes.Quiet;
     public string ButtonText => _state == QueueState.Running ? "Cancel" : "Remove";
     public Visibility RetryVisibility => CanRetry ? Visibility.Visible : Visibility.Collapsed;
     public bool CanRetry => _state is QueueState.Failed or QueueState.Cancelled;

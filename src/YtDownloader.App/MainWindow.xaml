@@ -4,15 +4,21 @@
         Title="YT Downloader" Height="920" Width="740" MinHeight="560" MinWidth="640"
         FontFamily="Segoe UI" FontSize="13" WindowStartupLocation="CenterScreen">
     <Window.Resources>
-        <Style TargetType="Button">
+        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
             <Setter Property="Padding" Value="12,5" />
         </Style>
-        <Style TargetType="TextBox">
+        <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
             <Setter Property="Padding" Value="4,4" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
+        <!-- The theme's rows are made for touch; these fit as many on screen as the lists need. The right side leaves room for the scroll bar. -->
+        <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Margin" Value="0" />
+            <Setter Property="Padding" Value="6,1,14,1" />
+        </Style>
         <Style x:Key="Label" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="#666" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
             <Setter Property="Margin" Value="0,14,0,6" />
         </Style>
     </Window.Resources>
@@ -37,24 +43,24 @@
         </Grid>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
-            <TextBlock x:Name="MessageText" Text="Paste a video or playlist link to start." Foreground="#666" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="520" />
+            <TextBlock x:Name="MessageText" Text="Paste a video or playlist link to start." Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" VerticalAlignment="Center" MaxWidth="520" />
             <Button x:Name="WholePlaylistButton" Content="Load the whole playlist" Margin="12,0,0,0" Visibility="Collapsed" Click="WholePlaylist_Click" />
             <Button x:Name="UpdateButton" Margin="12,0,0,0" Visibility="Collapsed" ToolTip="Opens the download page in your browser" Click="Update_Click" />
         </StackPanel>
 
         <ScrollViewer x:Name="VideoPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed" Margin="0,10,0,0">
-            <StackPanel Margin="0,0,6,0">
+            <StackPanel Margin="0,0,14,0">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <Border Width="160" Height="90" Background="#EEE" CornerRadius="4">
+                    <Border Width="160" Height="90" Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="4">
                         <Image x:Name="Thumb" Stretch="UniformToFill" />
                     </Border>
                     <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                         <TextBlock x:Name="TitleText" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" MaxHeight="62" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="SubText" Foreground="#666" Margin="0,4,0,0" />
+                        <TextBlock x:Name="SubText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,4,0,0" />
                     </StackPanel>
                 </Grid>
 
@@ -73,32 +79,32 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <TextBlock Text="Start" VerticalAlignment="Center" Foreground="#666" />
+                    <TextBlock Text="Start" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <Slider x:Name="StartSlider" Grid.Column="1" SmallChange="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
                     <TextBox x:Name="StartBox" Grid.Column="2" Margin="10,2,0,2" FontFamily="Consolas" LostFocus="RangeBox_LostFocus" KeyDown="RangeBox_KeyDown" />
-                    <TextBlock Grid.Row="1" Text="End" VerticalAlignment="Center" Foreground="#666" />
+                    <TextBlock Grid.Row="1" Text="End" VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                     <Slider x:Name="EndSlider" Grid.Row="1" Grid.Column="1" SmallChange="1" VerticalAlignment="Center" ValueChanged="Slider_ValueChanged" />
                     <TextBox x:Name="EndBox" Grid.Row="1" Grid.Column="2" Margin="10,2,0,2" FontFamily="Consolas" LostFocus="RangeBox_LostFocus" KeyDown="RangeBox_KeyDown" />
                 </Grid>
                 <StackPanel x:Name="PreviewPanel" Orientation="Horizontal" Margin="44,8,0,0" Visibility="Collapsed"
                             ToolTip="Preview frames are a few seconds apart, so they show roughly where the section starts and ends.">
                     <StackPanel>
-                        <Border Width="160" Height="90" Background="#EEE" CornerRadius="4">
+                        <Border Width="160" Height="90" Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="4">
                             <Image x:Name="StartPreview" Stretch="UniformToFill" />
                         </Border>
-                        <TextBlock Text="Starts around here" Foreground="#666" FontSize="12" Margin="0,2,0,0" />
+                        <TextBlock Text="Starts around here" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
                     </StackPanel>
                     <StackPanel Margin="12,0,0,0">
-                        <Border Width="160" Height="90" Background="#EEE" CornerRadius="4">
+                        <Border Width="160" Height="90" Background="{DynamicResource ControlFillColorDefaultBrush}" CornerRadius="4">
                             <Image x:Name="EndPreview" Stretch="UniformToFill" />
                         </Border>
-                        <TextBlock Text="Ends around here" Foreground="#666" FontSize="12" Margin="0,2,0,0" />
+                        <TextBlock Text="Ends around here" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
                     </StackPanel>
                 </StackPanel>
                 <WrapPanel x:Name="ChapterPanel" Margin="0,8,0,0" />
                 <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
                     <Button x:Name="AddSectionButton" Content="Add this section" ToolTip="Collect several sections, then download them together" Click="AddSection_Click" />
-                    <TextBlock x:Name="SectionsHint" Foreground="#666" VerticalAlignment="Center" Margin="10,0,0,0" />
+                    <TextBlock x:Name="SectionsHint" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="10,0,0,0" />
                 </StackPanel>
                 <WrapPanel x:Name="SectionsPanel" Margin="0,6,0,0" />
 
@@ -113,7 +119,7 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Orientation="Horizontal">
                                     <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Detail}" Foreground="#666" Margin="10,0,0,0" />
+                                    <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="10,0,0,0" />
                                 </StackPanel>
                                 <TextBlock Grid.Column="1" Text="{Binding Size}" FontFamily="Consolas" />
                             </Grid>
@@ -127,7 +133,7 @@
                     <RadioButton x:Name="ExactRadio" Margin="0,6,0,0" Content="Exact to the frame. Re-encodes the video, so it's slower and slightly lossy." />
                 </StackPanel>
                 <StackPanel x:Name="SubtitlePanel" Orientation="Horizontal" Margin="0,14,0,0">
-                    <TextBlock Text="Subtitles" Foreground="#666" VerticalAlignment="Center" />
+                    <TextBlock Text="Subtitles" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                     <ComboBox x:Name="SubtitleBox" Width="240" Margin="10,0,0,0" VerticalContentAlignment="Center"
                               ToolTip="Saved as an .srt file beside the video, with the same name" />
                 </StackPanel>
@@ -138,17 +144,17 @@
                     <RadioButton x:Name="LiveStartRadio" Margin="0,6,0,0" Content="The start of the stream. Experimental; reaches back at most 120 hours." Checked="LiveChoice_Checked" />
                     <RadioButton x:Name="LiveSectionRadio" Margin="0,6,0,0" VerticalContentAlignment="Center" Checked="LiveChoice_Checked"
                                  AutomationProperties.Name="A part that already aired">
-                        <StackPanel Orientation="Horizontal">
+                        <StackPanel Orientation="Horizontal" Margin="0,-8,0,0">
                             <TextBlock Text="A part that already aired: from" VerticalAlignment="Center" />
-                            <TextBox x:Name="LiveFromBox" Text="0:05:00" Width="76" Margin="8,0" FontFamily="Consolas" GotFocus="LiveBox_GotFocus" />
+                            <TextBox x:Name="LiveFromBox" Text="0:05:00" Width="76" Margin="8,0" FontFamily="Consolas" MinHeight="0" Padding="4,1" GotFocus="LiveBox_GotFocus" />
                             <TextBlock Text="ago to" VerticalAlignment="Center" />
-                            <TextBox x:Name="LiveToBox" Text="0:00:00" Width="76" Margin="8,0" FontFamily="Consolas" GotFocus="LiveBox_GotFocus" />
+                            <TextBox x:Name="LiveToBox" Text="0:00:00" Width="76" Margin="8,0" FontFamily="Consolas" MinHeight="0" Padding="4,1" GotFocus="LiveBox_GotFocus" />
                             <TextBlock Text="ago" VerticalAlignment="Center" />
                         </StackPanel>
                     </RadioButton>
                     <TextBlock Text="Quality" Style="{StaticResource Label}" />
                     <ComboBox x:Name="LiveQuality" Width="190" HorizontalAlignment="Left" VerticalContentAlignment="Center" />
-                    <TextBlock x:Name="LiveHint" Foreground="#666" Margin="0,14,0,0" TextWrapping="Wrap"
+                    <TextBlock x:Name="LiveHint" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,14,0,0" TextWrapping="Wrap"
                                Text="Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding." />
                 </StackPanel>
             </StackPanel>
@@ -166,16 +172,16 @@
             <StackPanel Orientation="Horizontal">
                 <Button Content="Select all" Click="SelectAll_Click" />
                 <Button Content="Select none" Margin="8,0,0,0" Click="SelectNone_Click" />
-                <TextBlock Text="Quality" Foreground="#666" VerticalAlignment="Center" Margin="20,0,8,0" />
+                <TextBlock Text="Quality" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="20,0,8,0" />
                 <ComboBox x:Name="PlaylistQuality" Width="190" SelectedIndex="0" VerticalContentAlignment="Center" />
-                <TextBlock x:Name="SelectedCountText" Foreground="#666" VerticalAlignment="Center" Margin="16,0,0,0" />
+                <TextBlock x:Name="SelectedCountText" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="16,0,0,0" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                 <CheckBox x:Name="PlaylistExact" Content="Cut sections exact to the frame" ToolTip="Re-encodes the video of each section, so it's slower and slightly lossy. Whole videos are never re-encoded." />
                 <CheckBox x:Name="PlaylistSubtitles" Content="Save subtitles" Margin="24,0,0,0" ToolTip="In each video's own language where there are any, as an .srt file beside the video" />
             </StackPanel>
             </StackPanel>
-            <Grid Grid.Row="2" Margin="6,12,24,4">
+            <Grid Grid.Row="2" Margin="7,12,15,4">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="28" />
                     <ColumnDefinition Width="*" />
@@ -184,11 +190,11 @@
                     <ColumnDefinition Width="84" />
                     <ColumnDefinition Width="130" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Column="1" Text="Video" Foreground="#666" />
-                <TextBlock Grid.Column="2" Text="Length" Foreground="#666" />
-                <TextBlock Grid.Column="3" Text="Start" Foreground="#666" ToolTip="Leave empty to start at the beginning" />
-                <TextBlock Grid.Column="4" Text="End" Foreground="#666" ToolTip="Leave empty to go to the end" />
-                <TextBlock Grid.Column="5" Text="Status" Foreground="#666" Margin="8,0,0,0" />
+                <TextBlock Grid.Column="1" Text="Video" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="2" Text="Length" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="3" Text="Start" Foreground="{DynamicResource TextFillColorSecondaryBrush}" ToolTip="Leave empty to start at the beginning" />
+                <TextBlock Grid.Column="4" Text="End" Foreground="{DynamicResource TextFillColorSecondaryBrush}" ToolTip="Leave empty to go to the end" />
+                <TextBlock Grid.Column="5" Text="Status" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="8,0,0,0" />
             </Grid>
             <ListBox x:Name="PlaylistList" Grid.Row="3" HorizontalContentAlignment="Stretch"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.ScrollUnit="Pixel">
@@ -203,11 +209,11 @@
                                 <ColumnDefinition Width="84" />
                                 <ColumnDefinition Width="130" />
                             </Grid.ColumnDefinitions>
-                            <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" />
+                            <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" MinHeight="0" Padding="0" />
                             <TextBlock Grid.Column="1" Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Grid.Column="2" Text="{Binding Length}" FontFamily="Consolas" VerticalAlignment="Center" />
-                            <TextBox Grid.Column="3" Text="{Binding Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" Margin="0,0,6,0" Padding="3,2" />
-                            <TextBox Grid.Column="4" Text="{Binding End, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" Margin="0,0,6,0" Padding="3,2" />
+                            <TextBox Grid.Column="3" Text="{Binding Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" Margin="0,0,6,0" Padding="3,2" MinHeight="0" />
+                            <TextBox Grid.Column="4" Text="{Binding End, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" FontFamily="Consolas" Margin="0,0,6,0" Padding="3,2" MinHeight="0" />
                             <TextBlock Grid.Column="5" Text="{Binding Status}" ToolTip="{Binding Status}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,0,0" />
                         </Grid>
                     </DataTemplate>
@@ -225,7 +231,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="QueueTitle" Text="Queue" Foreground="#666" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="QueueTitle" Text="Queue" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal">
                     <Button x:Name="RetryFailedButton" Content="Retry failed" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="RetryFailed_Click" />
                     <Button x:Name="PauseButton" Content="Pause" MinWidth="62" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="Pause_Click"
@@ -246,7 +252,7 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding Detail}" Foreground="#666" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding Detail}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Grid.Column="2" Text="{Binding Status}" ToolTip="{Binding Status}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <StackPanel Grid.Column="3" Orientation="Horizontal">
                                 <Button Content="Retry" Tag="{Binding}" Visibility="{Binding RetryVisibility}" Padding="8,1" FontSize="12" Margin="0,0,6,0" Click="QueueRetry_Click" />
@@ -265,7 +271,7 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Save to" Foreground="#666" VerticalAlignment="Center" />
+                <TextBlock Text="Save to" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                 <TextBlock x:Name="FolderText" Grid.Column="1" Margin="8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <Button x:Name="FolderButton" Grid.Column="2" Content="Change folder" Click="Folder_Click" />
             </Grid>
@@ -275,11 +281,12 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Sign in" Foreground="#666" VerticalAlignment="Center" />
+                <TextBlock Text="Sign in" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                 <ComboBox x:Name="SignInBox" Grid.Column="1" Width="210" Margin="8,0,10,0" SelectionChanged="SignIn_Changed" />
-                <TextBlock x:Name="SignInHint" Grid.Column="2" Foreground="#666" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <TextBlock x:Name="SignInHint" Grid.Column="2" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
             </Grid>
-            <ProgressBar x:Name="Progress" Height="6" Margin="0,10,0,0" Minimum="0" Maximum="1" />
+            <!-- The theme's own track is nearly white at this height, so an empty bar would look like a full one. -->
+            <ProgressBar x:Name="Progress" Height="6" Margin="0,10,0,0" Minimum="0" Maximum="1" Background="{DynamicResource ControlFillColorSecondaryBrush}" />
             <Grid Margin="0,10,0,0">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />

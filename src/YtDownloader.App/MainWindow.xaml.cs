@@ -326,7 +326,7 @@ public partial class MainWindow : Window
 
     static void MarkBox(TextBox box, bool wrong)
     {
-        if (wrong) box.Foreground = box.BorderBrush = PlaylistRow.ErrorBrush;
+        if (wrong) box.Foreground = box.BorderBrush = ThemeBrushes.Error;
         else { box.ClearValue(ForegroundProperty); box.ClearValue(BorderBrushProperty); }
     }
 
@@ -1035,13 +1035,12 @@ public partial class MainWindow : Window
         }
         if (_queueRunning)
         {
-            var answer = MessageBox.Show(this, "Downloads are still running. Close anyway? They continue the next time you open the app.", "YT Downloader",
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+            bool close = new ConfirmWindow("Downloads are still running. Close anyway? They continue the next time you open the app.") { Owner = this }.ShowDialog() == true;
             // The queue may have finished while the question was open.
-            if (answer != MessageBoxResult.Yes || _queueRunning)
+            if (!close || _queueRunning)
             {
                 e.Cancel = true;
-                if (answer != MessageBoxResult.Yes) return;
+                if (!close) return;
                 // Close once the running download has stopped, keeping what it has for next time.
                 _closeWhenStopped = true;
                 StopRunning(keep: true);
@@ -1079,7 +1078,7 @@ public partial class MainWindow : Window
         _saysPaused = saysPaused;
         MessageText.Text = text;
         MessageText.Tag = error;
-        MessageText.Foreground = error ? System.Windows.Media.Brushes.Firebrick : new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x66, 0x66, 0x66));
+        MessageText.Foreground = error ? ThemeBrushes.Error : ThemeBrushes.Quiet;
     }
 
     static string Describe(DownloadProgress p) => p.Stage switch
