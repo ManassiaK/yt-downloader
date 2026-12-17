@@ -62,7 +62,8 @@ public sealed record MediaInfo(
     IReadOnlyList<StreamFormat> Formats,
     Storyboard? Storyboard = null,
     string? Language = null,
-    IReadOnlyList<SubtitleTrack>? Subtitles = null);
+    IReadOnlyList<SubtitleTrack>? Subtitles = null,
+    DateOnly? Published = null);
 
 /// <summary>Works out the section after the start or end time was typed in.</summary>
 public static class RangeEdit

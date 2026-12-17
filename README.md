@@ -2,6 +2,11 @@
 
 A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist or channel and records streams that are live or saves a part that already aired. Subtitles can be saved alongside, and unfinished downloads continue the next time the app opens.
 
+- Downloads go into a queue that can be paused and resumed, also after closing the app. A failed download can be retried and continues from what it already has.
+- Saved files carry the video's title, channel, date, link, chapters and cover image.
+- A Windows notification says when the queue is finished, unless the window is in use.
+- Copies that YouTube made itself, such as AI-enlarged video and volume-levelled sound, are left out.
+
 It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org/).
 
 ## Layout

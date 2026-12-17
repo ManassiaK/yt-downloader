@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Windows;
 using System.Windows.Media;
 using YtDownloader.Core;
 
@@ -61,7 +62,7 @@ public sealed class PlaylistRow(PlaylistEntry entry) : Observable
     public (TimeRange? Range, string? Problem) ReadRange() => TimeRange.Read(Start, End, Entry.Duration);
 }
 
-public enum QueueState { Waiting, Running, Done, Failed, Cancelled }
+public enum QueueState { Waiting, Running, Paused, Done, Failed, Cancelled }
 
 /// <summary>One download waiting in, running in, or finished by the queue.</summary>
 public sealed class QueueItem : Observable
@@ -73,11 +74,17 @@ public sealed class QueueItem : Observable
 
     /// <summary>What to download. This is also what is kept when the app closes.</summary>
     public required SavedDownload Job { get; init; }
+
+    /// <summary>What was fetched before the download was paused or failed, if anything.</summary>
+    public PartialDownload Partial { get; init; } = new();
+
+    /// <summary>How far the download got, from 0 to 1, when that is known.</summary>
+    public double? Fraction { get; set; }
     public string Title => Job.Title;
     public string Detail => Job.Detail;
 
     /// <summary>Set when the video's details are already loaded; otherwise they are read when its turn comes.</summary>
-    public DownloadRequest? Request { get; init; }
+    public DownloadRequest? Request { get; set; }
 
     /// <summary>The playlist row this came from, kept in step with the queue's status.</summary>
     public PlaylistRow? Mirror { get; init; }
@@ -89,6 +96,8 @@ public sealed class QueueItem : Observable
     public string Status => _status;
     public Brush StatusBrush => _state == QueueState.Failed ? PlaylistRow.ErrorBrush : Normal;
     public string ButtonText => _state == QueueState.Running ? "Cancel" : "Remove";
+    public Visibility RetryVisibility => CanRetry ? Visibility.Visible : Visibility.Collapsed;
+    public bool CanRetry => _state is QueueState.Failed or QueueState.Cancelled;
     public bool IsFinished => _state is QueueState.Done or QueueState.Failed or QueueState.Cancelled;
 
     public void Set(QueueState state, string status)
@@ -99,6 +108,22 @@ public sealed class QueueItem : Observable
         Raise(nameof(Status));
         Raise(nameof(StatusBrush));
         Raise(nameof(ButtonText));
+        Raise(nameof(RetryVisibility));
         Mirror?.SetStatus(status, state == QueueState.Failed);
+    }
+
+    /// <summary>Puts the download back in line. The video is read again, because its details may be why it failed.</summary>
+    public void Retry()
+    {
+        Request = null;
+        Set(QueueState.Waiting, "Waiting");
+    }
+
+    /// <summary>Deletes what was fetched so far, for a download that won't be continued.</summary>
+    public void DiscardPartial()
+    {
+        if (Partial.Folder is not { } folder) return;
+        Partial.Folder = null;
+        _ = Task.Run(() => WorkFolder.Discard(Job.Folder, folder));
     }
 }

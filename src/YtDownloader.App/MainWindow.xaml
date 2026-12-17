@@ -224,11 +224,15 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="QueueTitle" Text="Queue" Foreground="#666" VerticalAlignment="Center" />
-                <Button x:Name="ClearFinishedButton" Grid.Column="1" Content="Clear finished" Padding="8,3" FontSize="12" Click="ClearFinished_Click" />
-                <Button x:Name="CancelAllButton" Grid.Column="2" Content="Cancel all" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="CancelAll_Click" />
+                <TextBlock x:Name="QueueTitle" Text="Queue" Foreground="#666" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button x:Name="RetryFailedButton" Content="Retry failed" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="RetryFailed_Click" />
+                    <Button x:Name="PauseButton" Content="Pause" MinWidth="62" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="Pause_Click"
+                            ToolTip="Stops the queue for now. Resume continues where it stopped, also after closing the app." />
+                    <Button x:Name="ClearFinishedButton" Content="Clear finished" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="ClearFinished_Click" />
+                    <Button x:Name="CancelAllButton" Content="Cancel all" Padding="8,3" FontSize="12" Margin="8,0,0,0" Click="CancelAll_Click" />
+                </StackPanel>
             </Grid>
             <ListBox x:Name="QueueList" Grid.Row="1" MaxHeight="128" Margin="0,6,0,0" HorizontalContentAlignment="Stretch"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -244,7 +248,10 @@
                             <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Grid.Column="1" Text="{Binding Detail}" ToolTip="{Binding Detail}" Foreground="#666" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <TextBlock Grid.Column="2" Text="{Binding Status}" ToolTip="{Binding Status}" Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,8,0" />
-                            <Button Grid.Column="3" Content="{Binding ButtonText}" Tag="{Binding}" Padding="8,1" FontSize="12" MinWidth="64" Click="QueueRemove_Click" />
+                            <StackPanel Grid.Column="3" Orientation="Horizontal">
+                                <Button Content="Retry" Tag="{Binding}" Visibility="{Binding RetryVisibility}" Padding="8,1" FontSize="12" Margin="0,0,6,0" Click="QueueRetry_Click" />
+                                <Button Content="{Binding ButtonText}" Tag="{Binding}" Padding="8,1" FontSize="12" MinWidth="64" Click="QueueRemove_Click" />
+                            </StackPanel>
                         </Grid>
                     </DataTemplate>
                 </ListBox.ItemTemplate>

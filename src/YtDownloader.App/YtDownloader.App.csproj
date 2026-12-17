@@ -11,6 +11,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <!-- The name Windows shows on notifications and in Task Manager. -->
+    <AssemblyTitle>YT Downloader</AssemblyTitle>
+    <Product>YT Downloader</Product>
   </PropertyGroup>
 
 </Project>

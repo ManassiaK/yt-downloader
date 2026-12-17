@@ -26,7 +26,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
 {
     const int Parallel = 6;
 
-    public async Task<string> RunAsync(string url, string title, QualityPreference quality, AiredRange aired, string outputDirectory,
+    public async Task<DownloadResult> RunAsync(string url, string title, QualityPreference quality, AiredRange aired, string outputDirectory,
         IProgress<DownloadProgress>? progress = null, CancellationToken ct = default)
     {
         await using var work = await WorkFolder.CreateAsync(outputDirectory);
@@ -78,12 +78,12 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
         progress?.Report(new DownloadProgress(DownloadStage.Cutting, 0.95));
         string clockText = $"[{aired.From.LocalDateTime:HH.mm.ss}-{aired.To.LocalDateTime:HH.mm.ss}]";
         var built = work.PathOf("finished." + option.Container);
-        var mux = files.Count == 2 ? CutPlanner.MuxArgs(files[0], files[1], built) : LiveRecorder.RemuxArgs(files, built);
-        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, mux, ct: ct);
-        if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
+        var labels = FileLabels.For(info) with { Title = $"{title} [{aired.From.LocalDateTime:yyyy-MM-dd HH:mm:ss}-{aired.To.LocalDateTime:HH:mm:ss}]", Chapters = [] };
+        var inputs = files.Select((f, i) => new FinishInput(f, i == 0 && option.Video is not null ? "v:0" : "a:0")).ToList();
+        var note = await new Finisher(tools).RunAsync(inputs, labels, info.Thumbnail, work.FullName, built, ct);
         var final = FileNames.Publish(outputDirectory, $"{FileNames.Build(title, null)} {clockText}", built);
         progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
-        return final;
+        return new DownloadResult(final, note);
     }
 
     /// <summary>The newest piece of a stream: its number, and the stream time in seconds at which it begins.</summary>

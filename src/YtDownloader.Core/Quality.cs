@@ -27,7 +27,9 @@ public static class QualityCatalog
     public static IReadOnlyList<QualityOption> Build(MediaInfo info)
     {
         var direct = info.Formats.Where(f => f.IsDirect).ToList();
-        var videos = direct.Where(f => f.HasVideo && !f.HasAudio && f.Height is not null).ToList();
+        // "-sr" streams are copies that YouTube enlarged with AI, not a size the video was uploaded in.
+        var videos = direct.Where(f => f.HasVideo && !f.HasAudio && f.Height is not null
+            && !f.Id.Contains("-sr", StringComparison.OrdinalIgnoreCase)).ToList();
         // "-drc" streams are YouTube's volume-levelled copies, not the original sound.
         var audios = direct.Where(f => f.HasAudio && !f.HasVideo && (f.AudioChannels ?? 2) <= 2
             && !f.Id.Contains("drc", StringComparison.OrdinalIgnoreCase)).ToList();

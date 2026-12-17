@@ -47,15 +47,6 @@ public static class CutPlanner
         "-t", Timecode.ForTool(end - from), "-map", "0:a:0", "-c", "copy", output,
     ];
 
-    /// <summary>Joins the cut video and audio without re-encoding.</summary>
-    public static string[] MuxArgs(string video, string audio, string output)
-    {
-        var args = new List<string> { "-v", "error", "-y", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy" };
-        if (output.EndsWith(".mp4", StringComparison.OrdinalIgnoreCase)) { args.Add("-movflags"); args.Add("+faststart"); }
-        args.Add(output);
-        return [.. args];
-    }
-
     // ---- Fetching only a slice, straight from the stream's address ----
 
     /// <summary>

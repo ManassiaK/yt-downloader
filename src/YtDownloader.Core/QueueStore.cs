@@ -3,9 +3,12 @@ using System.Text.Json;
 namespace YtDownloader.Core;
 
 /// <summary>Everything needed to start a queued download again, even after the app was closed.</summary>
+/// <param name="Partial">The folder inside the save folder that holds what was fetched before the download was stopped.</param>
+/// <param name="Paused">True when the queue was paused, so it waits to be resumed instead of starting by itself.</param>
 public sealed record SavedDownload(
     string Title, string Detail, string Folder, string Url, QualityPreference Quality,
-    TimeRange? Range = null, CutMode Cut = CutMode.Lossless, string? Subtitles = null, AiredRange? Aired = null);
+    TimeRange? Range = null, CutMode Cut = CutMode.Lossless, string? Subtitles = null, AiredRange? Aired = null,
+    string? Partial = null, bool Paused = false);
 
 /// <summary>Keeps unfinished downloads in a file between runs of the app.</summary>
 public static class QueueStore

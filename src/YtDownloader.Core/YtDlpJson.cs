@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace YtDownloader.Core;
@@ -72,7 +73,8 @@ public static class YtDlpJson
             formats,
             storyboard,
             Str(e, "language"),
-            ParseSubtitles(e));
+            ParseSubtitles(e),
+            DateOnly.TryParseExact(Str(e, "upload_date"), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null);
     }
 
     /// <summary>

@@ -56,8 +56,12 @@ public sealed class LiveRecorder(ToolPaths tools)
         }
 
         var built = folder.PathOf("finished.mkv");
-        var remux = await ProcessRunner.RunAsync(tools.Ffmpeg, RemuxArgs(inputs, built), ct: CancellationToken.None);
-        if (remux.ExitCode != 0 || !File.Exists(built))
+        try
+        {
+            // A cover or title that is missing isn't worth a message about the recording.
+            await new Finisher(tools).RunAsync([.. inputs.Select(f => new FinishInput(f, ""))], FileLabels.For(info) with { Chapters = [] }, info.Thumbnail, work, built, CancellationToken.None);
+        }
+        catch (ToolException)
         {
             // Keep the raw recording rather than lose it.
             folder.Keep = true;
@@ -92,16 +96,6 @@ public sealed class LiveRecorder(ToolPaths tools)
         if (quality.Kind == QualityKind.MaxHeight) { args.Add("-S"); args.Add($"res:{quality.MaxHeight}"); }
         if (start == LiveStart.Beginning) args.Add("--live-from-start");
         args.AddRange(["-P", workDirectory, "-o", "rec.%(ext)s", url]);
-        return [.. args];
-    }
-
-    /// <summary>Joins one or more recorded streams into a single file without re-encoding.</summary>
-    public static string[] RemuxArgs(IReadOnlyList<string> inputs, string output)
-    {
-        var args = new List<string> { "-v", "error", "-y" };
-        foreach (var input in inputs) { args.Add("-i"); args.Add(input); }
-        for (int i = 0; i < inputs.Count; i++) { args.Add("-map"); args.Add(i.ToString()); }
-        args.AddRange(["-c", "copy", output]);
         return [.. args];
     }
 

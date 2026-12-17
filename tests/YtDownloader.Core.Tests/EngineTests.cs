@@ -201,16 +201,6 @@ public class EngineTests
     }
 
     [Fact]
-    public void Remux_maps_every_recorded_stream()
-    {
-        var args = LiveRecorder.RemuxArgs(["v.part", "a.part"], "out.mkv");
-        Assert.Equal(2, args.Count(a => a == "-i"));
-        Assert.Equal(2, args.Count(a => a == "-map"));
-        Assert.Contains("copy", args);
-        Assert.Equal("out.mkv", args[^1]);
-    }
-
-    [Fact]
     public void Slice_fetch_is_only_used_when_it_beats_a_full_download()
     {
         // One minute out of an 8 GB video: the slice takes under a minute, the full download about nine.

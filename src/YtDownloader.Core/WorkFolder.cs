@@ -6,7 +6,8 @@ namespace YtDownloader.Core;
 /// </summary>
 public sealed class WorkFolder : IAsyncDisposable
 {
-    const string Prefix = ".partial-", LockName = "in-use";
+    const string Prefix = ".partial-", LockName = "in-use", KeptName = "kept";
+    static readonly TimeSpan KeptFor = TimeSpan.FromDays(30);
     readonly FileStream _lock;
 
     WorkFolder(string path, FileStream inUse) { FullName = path; _lock = inUse; }
@@ -16,9 +17,17 @@ public sealed class WorkFolder : IAsyncDisposable
     /// <summary>Leaves the files where they are instead of deleting them.</summary>
     public bool Keep { get; set; }
 
-    public static async Task<WorkFolder> CreateAsync(string outputDirectory)
+    /// <summary>Whole streams as yt-dlp fetches them. Only these are worth keeping when a download is stopped.</summary>
+    public string Streams => Directory.CreateDirectory(PathOf("streams")).FullName;
+
+    public bool HasStreams => Directory.Exists(PathOf("streams")) && Directory.EnumerateFiles(PathOf("streams")).Any();
+
+    /// <param name="kept">The name SetAsideAsync gave, to continue where that download stopped.</param>
+    /// <param name="contents">Says exactly which streams belong in the folder. Kept files of anything else aren't used.</param>
+    public static async Task<WorkFolder> CreateAsync(string outputDirectory, string? kept = null, string contents = "")
     {
         Directory.CreateDirectory(outputDirectory);
+        if (kept is not null && Reopen(outputDirectory, kept, contents) is { } again) return again;
         await Task.Run(() => DeleteLeftovers(outputDirectory));
         var path = Path.Combine(outputDirectory, Prefix + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(path);
@@ -27,6 +36,73 @@ public sealed class WorkFolder : IAsyncDisposable
     }
 
     public string PathOf(string name) => Path.Combine(FullName, name);
+
+    static WorkFolder? Reopen(string outputDirectory, string kept, string contents)
+    {
+        if (!IsOwnName(kept)) return null;
+        var path = Path.Combine(outputDirectory, kept);
+        try
+        {
+            if (File.ReadAllText(Path.Combine(path, KeptName)) == contents)
+            {
+                var folder = new WorkFolder(path, new FileStream(Path.Combine(path, LockName), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None));
+                // From here on it is an ordinary work folder, which a crash turns into a leftover.
+                File.Delete(folder.PathOf(KeptName));
+                return folder;
+            }
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // Gone or in use: start over.
+        return null;
+    }
+
+    /// <summary>The name comes from a file, so it must not be able to point anywhere else.</summary>
+    static bool IsOwnName(string name) => name.StartsWith(Prefix, StringComparison.Ordinal) && name == Path.GetFileName(name);
+
+    /// <summary>
+    /// Keeps the streams fetched so far, so that the download can continue later, and drops the rest.
+    /// Returns the folder's name, or null when there is nothing worth keeping.
+    /// </summary>
+    public async Task<string?> SetAsideAsync(string contents)
+    {
+        if (!HasStreams) return null;
+        // Programs that were just ended can take a moment to let go of their files.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Clear();
+                // A download in fragments can't be continued safely: its last fragment may be there twice.
+                foreach (var f in Directory.GetFiles(Streams, "*.ytdl"))
+                {
+                    File.Delete(Path.ChangeExtension(f, ".part"));
+                    File.Delete(f);
+                }
+                foreach (var f in Directory.GetFiles(Streams))
+                {
+                    if (Path.GetFileName(f).Contains("-Frag") || Path.GetFileName(f).Contains(".temp.") || new FileInfo(f).Length == 0) File.Delete(f);
+                    else new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+                }
+                if (!HasStreams) return null;
+                File.WriteAllText(PathOf(KeptName), contents);
+                Keep = true;
+                return Path.GetFileName(FullName);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt == 20) return null;
+                await Task.Delay(250);
+            }
+        }
+    }
+
+    /// <summary>Deletes what SetAsideAsync kept, when the download isn't wanted any more.</summary>
+    public static void Discard(string outputDirectory, string kept)
+    {
+        if (!IsOwnName(kept)) return;
+        try { Directory.Delete(Path.Combine(outputDirectory, kept), recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // Already gone, or a drive that isn't there.
+    }
 
     /// <summary>Deletes what was downloaded so far, to start over.</summary>
     public void Clear()
@@ -43,6 +119,8 @@ public sealed class WorkFolder : IAsyncDisposable
             {
                 // An unfinished recording may be all that is left of a stream, so it is never deleted.
                 if (Directory.EnumerateFiles(folder, "rec.*").Any()) continue;
+                // A stopped download that can still be continued, unless it has been forgotten.
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(folder, KeptName)) < KeptFor) continue;
                 var inUse = Path.Combine(folder, LockName);
                 if (File.Exists(inUse)) new FileStream(inUse, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
                 // Versions up to 0.4.0 didn't mark their folders, so there only age tells.

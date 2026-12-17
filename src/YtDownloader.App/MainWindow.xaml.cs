@@ -24,6 +24,9 @@ public partial class MainWindow : Window
     readonly ObservableCollection<PlaylistRow> _rows = [];
     readonly ObservableCollection<QueueItem> _queue = [];
     bool _queueRunning;
+    /// <summary>True from Pause until Resume. Nothing in the queue starts meanwhile.</summary>
+    bool _paused;
+    readonly Notifier _notifier;
 
     MediaInfo? _video;
     PlaylistInfo? _playlist;
@@ -46,6 +49,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        _notifier = new Notifier(this);
+        Closed += (_, _) => _notifier.Dispose();
         // On a small or strongly scaled screen the buttons at the bottom would be out of reach.
         Height = Math.Max(MinHeight, Math.Min(Height, SystemParameters.WorkArea.Height));
         _folder = string.IsNullOrWhiteSpace(_settings.Folder)
@@ -450,12 +455,14 @@ public partial class MainWindow : Window
             ShowButton.Visibility = Visibility.Visible;
             if (result.Note is { } note)
                 ShowMessage($"The recording broke off early, so only the part until then is saved. The reason: {note}", error: true);
+            _notifier.Show(result.Note is null ? "Recording saved" : "The recording broke off early", _video.Title);
         }
         catch (Exception ex)
         {
             _recording = false;
             StatusText.Text = "";
             ShowMessage(Explain(ex), error: true);
+            _notifier.Show("Recording failed", Explain(ex));
         }
         finally
         {
@@ -465,6 +472,7 @@ public partial class MainWindow : Window
             Progress.Value = 0;
             SetBusy(false);
             if (_closeWhenStopped) Close();
+            else _ = RunQueueAsync(); // Anything resumed or retried during the recording was waiting for this.
         }
     }
 
@@ -489,8 +497,7 @@ public partial class MainWindow : Window
         }).ToList());
         _sections.Clear();
         ShowSections();
-        ShowMessage((ranges.Count > 1 ? $"Added {ranges.Count} sections to the queue." : "Added to the queue.")
-            + " You can load another link while it downloads.");
+        ShowAdded(ranges.Count > 1 ? $"Added {ranges.Count} sections to the queue." : "Added to the queue.", " You can load another link while it downloads.");
     }
 
     void EnqueueLiveSection()
@@ -508,8 +515,10 @@ public partial class MainWindow : Window
             Job = new SavedDownload(_video.Title, $"Aired {aired.From.LocalDateTime:H:mm:ss} to {aired.To.LocalDateTime:H:mm:ss} · {choice.Content}",
                 _folder, _video.Url, (QualityPreference)choice.Tag, Aired: aired),
         }]);
-        ShowMessage("Added to the queue.");
+        ShowAdded("Added to the queue.");
     }
+
+    void ShowAdded(string text, string tip = "") => ShowMessage(text + (_paused ? " The queue is paused, so press Resume to start." : tip));
 
     // ---- Several sections of one video ----
 
@@ -552,7 +561,7 @@ public partial class MainWindow : Window
     void UpdateLiveHint() => LiveHint.Text = LiveSectionRadio.IsChecked == true
         ? "The part goes into the queue like any other download. It may start and end a few seconds wide, and nothing is re-encoded."
         : _queueRunning
-            ? "Recording has to wait until the queue is finished. To record now, press Cancel all in the queue first."
+            ? "Recording has to wait until the queue is finished. To record now, press Pause in the queue first."
             : "Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding.";
 
     void LiveBox_GotFocus(object sender, RoutedEventArgs e) => LiveSectionRadio.IsChecked = true;
@@ -561,9 +570,7 @@ public partial class MainWindow : Window
 
     void SaveQueue()
     {
-        // While closing, the file already holds what was unfinished; cancelled rows must not replace it.
-        if (_slot is null || _closeWhenStopped) return;
-        _slot.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job));
+        _slot?.Save(_queue.Where(i => !i.IsFinished).Select(i => i.Job with { Partial = i.Partial.Folder, Paused = _paused }));
     }
 
     void RestoreQueue()
@@ -571,8 +578,13 @@ public partial class MainWindow : Window
         if (_slot is not null) return;
         (_slot, var saved) = QueueSlot.Open();
         if (saved.Count == 0) return;
-        Enqueue(saved.Select(job => new QueueItem { Job = job }).ToList());
-        ShowMessage(saved.Count == 1 ? "Continuing 1 download from last time." : $"Continuing {saved.Count} downloads from last time.");
+        _paused = saved.Any(job => job.Paused);
+        var items = saved.Select(job => new QueueItem { Job = job, Partial = new PartialDownload { Folder = job.Partial } }).ToList();
+        if (_paused)
+            foreach (var item in items.Where(i => i.Partial.Folder is not null)) item.Set(QueueState.Paused, "Paused");
+        Enqueue(items);
+        string count = saved.Count == 1 ? "1 download" : $"{saved.Count} downloads";
+        ShowMessage(_paused ? $"The queue is still paused, with {count} in it. Press Resume to continue." : $"Continuing {count} from last time.");
     }
 
     // ---- New versions ----
@@ -626,7 +638,7 @@ public partial class MainWindow : Window
         foreach (var item in items) item.Mirror!.SetStatus("Waiting");
         foreach (var row in chosen) row.Selected = false;
         Enqueue(items);
-        ShowMessage(items.Count == 1 ? "Added 1 video to the queue." : $"Added {items.Count} videos to the queue.");
+        ShowAdded(items.Count == 1 ? "Added 1 video to the queue." : $"Added {items.Count} videos to the queue.");
     }
 
     void Enqueue(IEnumerable<QueueItem> items)
@@ -639,12 +651,13 @@ public partial class MainWindow : Window
     /// <summary>Works through waiting items one at a time until none are left.</summary>
     async Task RunQueueAsync()
     {
-        if (_queueRunning || _client is null || _downloader is null) return;
+        if (_queueRunning || _recording || _client is null || _downloader is null) return;
         _queueRunning = true;
         UpdateDownloadButton();
+        var summary = new QueueSummary();
         try
         {
-            while (_queue.FirstOrDefault(i => i.State == QueueState.Waiting) is { } item)
+            while (!_paused && !_closeWhenStopped && _queue.FirstOrDefault(i => i.State == QueueState.Waiting) is { } item)
             {
                 item.Cts = new CancellationTokenSource();
                 var token = item.Cts.Token;
@@ -653,7 +666,8 @@ public partial class MainWindow : Window
                 QueueList.ScrollIntoView(item);
                 var progress = new Progress<DownloadProgress>(p =>
                 {
-                    if (item.State != QueueState.Running) return;
+                    if (item.State != QueueState.Running || token.IsCancellationRequested) return;
+                    item.Fraction = p.Fraction ?? item.Fraction; // It isn't known yet while a download starts or continues.
                     item.Set(QueueState.Running, Describe(p));
                     if (!_busy) ShowProgress(p.Fraction);
                 });
@@ -663,8 +677,10 @@ public partial class MainWindow : Window
                     string? note = null;
                     if (job.Aired is { } aired)
                     {
-                        item.OutputPath = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
+                        var result = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
                             .RunAsync(job.Url, job.Title, job.Quality, aired, job.Folder, progress, token);
+                        item.OutputPath = result.Path;
+                        note = result.Note;
                     }
                     else
                     {
@@ -675,31 +691,42 @@ public partial class MainWindow : Window
                             var probe = await _client.ProbeAsync(job.Url, wholePlaylist: false, token);
                             (request, note) = DownloadRequest.From(job, probe.Video ?? throw new ToolException("This link isn't a single video."));
                         }
-                        var result = await _downloader.RunAsync(request, progress, token);
+                        var result = await _downloader.RunAsync(request, progress, token, item.Partial);
                         item.OutputPath = result.Path;
                         note ??= result.Note;
                     }
                     item.Set(QueueState.Done, note is null ? "Done" : $"Done, but {note}");
+                    summary.Saved(item.Title);
                     _lastFile = item.OutputPath;
                     StatusText.Text = $"Saved {Path.GetFileName(item.OutputPath)}";
                     ShowButton.Visibility = Visibility.Visible;
                 }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                catch (Exception) when (token.IsCancellationRequested && item.Partial.KeepWhenStopped)
                 {
+                    // Resume may have been pressed while the download was still stopping.
+                    if (!_paused) item.Set(QueueState.Waiting, "Waiting");
+                    else item.Set(QueueState.Paused, item.Partial.Folder is not null && item.Fraction is double f ? $"Paused at {f * 100:0}%" : "Paused");
+                }
+                catch (Exception) when (token.IsCancellationRequested)
+                {
+                    item.DiscardPartial(); // There is one when Cancel was pressed while it was still pausing.
                     item.Set(QueueState.Cancelled, "Cancelled");
                 }
                 catch (Exception ex)
                 {
                     // Whatever went wrong, only this download fails; the rest of the queue goes on.
                     item.Set(QueueState.Failed, Explain(ex));
+                    summary.Failed(item.Title, item.Status);
                 }
                 finally
                 {
                     item.Cts.Dispose();
                     item.Cts = null;
+                    item.Partial.KeepWhenStopped = false;
                     UpdateQueueHeader();
                 }
             }
+            if (!_paused && !_closeWhenStopped && summary.Describe() is { } done) _notifier.Show(done.Heading, done.Text);
         }
         finally
         {
@@ -715,6 +742,51 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Stops the running download, either for good or to continue it later.</summary>
+    void StopRunning(bool keep)
+    {
+        if (_queue.FirstOrDefault(i => i.State == QueueState.Running) is not { Cts: { } cts } item) return;
+        item.Partial.KeepWhenStopped = keep;
+        item.Set(QueueState.Running, keep ? "Pausing…" : "Cancelling…");
+        cts.Cancel();
+    }
+
+    void Pause_Click(object sender, RoutedEventArgs e)
+    {
+        _paused = !_paused;
+        if (_paused)
+        {
+            StopRunning(keep: true);
+        }
+        else
+        {
+            foreach (var item in _queue.Where(i => i.State == QueueState.Paused).ToList()) item.Set(QueueState.Waiting, "Waiting");
+            StartQueue();
+        }
+        UpdateQueueHeader();
+    }
+
+    void StartQueue()
+    {
+        if (_recording) ShowMessage("The queue continues when the recording is finished.");
+        _ = RunQueueAsync();
+    }
+
+    void QueueRetry_Click(object sender, RoutedEventArgs e)
+    {
+        if (((Button)sender).Tag is not QueueItem { CanRetry: true } item) return;
+        item.Retry();
+        UpdateQueueHeader();
+        StartQueue();
+    }
+
+    void RetryFailed_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _queue.Where(i => i.State == QueueState.Failed).ToList()) item.Retry();
+        UpdateQueueHeader();
+        StartQueue();
+    }
+
     void UpdateQueueHeader()
     {
         QueuePanel.Visibility = _queue.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -722,14 +794,23 @@ public partial class MainWindow : Window
         int running = _queue.Count(i => i.State == QueueState.Running);
         int done = _queue.Count(i => i.State == QueueState.Done);
         int failed = _queue.Count(i => i.State == QueueState.Failed);
+        int paused = _queue.Count(i => i.State == QueueState.Paused);
+        // With nothing left to resume, the next download should start by itself again.
+        if (waiting + running + paused == 0) _paused = false;
         var parts = new List<string>();
-        if (running > 0) parts.Add($"{running} downloading");
-        if (waiting > 0) parts.Add($"{waiting} waiting");
+        if (_paused) parts.Add($"paused, {waiting + running + paused} left");
+        else
+        {
+            if (running > 0) parts.Add($"{running} downloading");
+            if (waiting > 0) parts.Add($"{waiting} waiting");
+        }
         if (done > 0) parts.Add($"{done} done");
         if (failed > 0) parts.Add($"{failed} failed");
         QueueTitle.Text = parts.Count == 0 ? "Queue" : "Queue · " + string.Join(", ", parts);
         ClearFinishedButton.IsEnabled = _queue.Any(i => i.IsFinished);
-        CancelAllButton.IsEnabled = waiting + running > 0;
+        PauseButton.Content = _paused ? "Resume" : "Pause";
+        PauseButton.IsEnabled = CancelAllButton.IsEnabled = waiting + running + paused > 0;
+        RetryFailedButton.Visibility = failed > 0 ? Visibility.Visible : Visibility.Collapsed;
         SaveQueue();
     }
 
@@ -738,25 +819,33 @@ public partial class MainWindow : Window
         if (((Button)sender).Tag is not QueueItem item) return;
         if (item.State == QueueState.Running)
         {
-            item.Cts?.Cancel();
+            StopRunning(keep: false);
             return;
         }
-        if (item.State == QueueState.Waiting) item.Mirror?.SetStatus("");
+        if (item.State is QueueState.Waiting or QueueState.Paused) item.Mirror?.SetStatus("");
+        item.DiscardPartial();
         _queue.Remove(item);
         UpdateQueueHeader();
     }
 
     void ClearFinished_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var item in _queue.Where(i => i.IsFinished).ToList()) _queue.Remove(item);
+        foreach (var item in _queue.Where(i => i.IsFinished).ToList())
+        {
+            item.DiscardPartial();
+            _queue.Remove(item);
+        }
         UpdateQueueHeader();
     }
 
     void CancelAll_Click(object sender, RoutedEventArgs e)
     {
-        foreach (var item in _queue.Where(i => i.State == QueueState.Waiting).ToList())
+        foreach (var item in _queue.Where(i => i.State is QueueState.Waiting or QueueState.Paused).ToList())
+        {
+            item.DiscardPartial();
             item.Set(QueueState.Cancelled, "Cancelled");
-        _queue.FirstOrDefault(i => i.State == QueueState.Running)?.Cts?.Cancel();
+        }
+        StopRunning(keep: false);
         UpdateQueueHeader();
     }
 
@@ -917,20 +1006,22 @@ public partial class MainWindow : Window
         }
         if (_queueRunning)
         {
-            var answer = MessageBox.Show(this, "Downloads are still running. Close anyway? They start again the next time you open the app.", "YT Downloader",
+            var answer = MessageBox.Show(this, "Downloads are still running. Close anyway? They continue the next time you open the app.", "YT Downloader",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
             // The queue may have finished while the question was open.
             if (answer != MessageBoxResult.Yes || _queueRunning)
             {
                 e.Cancel = true;
                 if (answer != MessageBoxResult.Yes) return;
-                // Close once the running download has stopped and cleaned up after itself.
+                // Close once the running download has stopped, keeping what it has for next time.
                 _closeWhenStopped = true;
-                CancelAll_Click(this, new RoutedEventArgs());
+                StopRunning(keep: true);
                 return;
             }
         }
         _cts?.Cancel();
+        // Failed downloads aren't remembered, so what they left behind has no more use.
+        foreach (var item in _queue.Where(i => i.IsFinished && i.Partial.Folder is not null)) WorkFolder.Discard(item.Job.Folder, item.Partial.Folder!);
         base.OnClosing(e);
     }
 
@@ -967,6 +1058,7 @@ public partial class MainWindow : Window
     {
         DownloadStage.Starting => "Starting…",
         DownloadStage.Cutting => "Cutting…",
+        DownloadStage.Finishing => "Finishing…",
         DownloadStage.Done => "Done",
         _ => "Downloading"
             + (p.Fraction is double f ? $" {f * 100:0}%" : "…")
