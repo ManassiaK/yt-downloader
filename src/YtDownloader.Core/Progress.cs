@@ -32,30 +32,54 @@ public static class ProgressLine
 }
 
 /// <summary>Turns bytes that come in from many connections into progress, with the speed of the last few seconds.</summary>
+/// <param name="done">How much is there already, and of how much: in bytes, or in steps when sizes aren't known beforehand.</param>
 /// <param name="share">How much of the whole job this is.</param>
-public sealed class ProgressMeter(long done, long total, double share, IProgress<DownloadProgress>? progress)
+/// <param name="inSteps">True when progress is counted with <see cref="Step"/> instead of in bytes.</param>
+public sealed class ProgressMeter(long done, long total, double share, IProgress<DownloadProgress>? progress, bool inSteps = false)
 {
     static readonly TimeSpan Window = TimeSpan.FromSeconds(5), Interval = TimeSpan.FromMilliseconds(250);
     readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
-    readonly Queue<(TimeSpan Time, long Done)> _recent = new([(TimeSpan.Zero, done)]);
+    readonly Queue<(TimeSpan Time, long Bytes)> _recent = new([(TimeSpan.Zero, 0)]);
     readonly Lock _lock = new();
+    readonly long _doneBefore = done;
+    long _done = done;
     TimeSpan _shown = -Interval;
+    long _bytes;
 
+    /// <summary>Counts bytes that came in. Negative when they have to be fetched again.</summary>
     public void Add(int bytes)
     {
         lock (_lock)
         {
-            done += bytes;
-            var now = _clock.Elapsed;
-            if (now - _shown < Interval) return;
-            _shown = now;
-            while (_recent.Count > 1 && now - _recent.Peek().Time > Window) _recent.Dequeue();
-            var (since, before) = _recent.Peek();
-            _recent.Enqueue((now, done));
-            double speed = Math.Max(0, (done - before) / Math.Max(0.1, (now - since).TotalSeconds));
-            progress?.Report(new DownloadProgress(DownloadStage.Downloading, total > 0 ? Math.Clamp(done / (double)total, 0, 1) * share : null,
-                speed, speed > 0 ? TimeSpan.FromSeconds((total - done) / speed) : null));
+            _bytes += bytes;
+            if (!inSteps) _done += bytes;
+            Report();
         }
+    }
+
+    /// <summary>Counts one finished step.</summary>
+    public void Step()
+    {
+        lock (_lock)
+        {
+            _done++;
+            Report();
+        }
+    }
+
+    void Report()
+    {
+        var now = _clock.Elapsed;
+        if (now - _shown < Interval) return;
+        _shown = now;
+        while (_recent.Count > 1 && now - _recent.Peek().Time > Window) _recent.Dequeue();
+        var (since, before) = _recent.Peek();
+        _recent.Enqueue((now, _bytes));
+        double speed = Math.Max(0, (_bytes - before) / Math.Max(0.1, (now - since).TotalSeconds));
+        // What is left is as large as what came so far, step for step, when it is counted in steps.
+        double left = inSteps ? (total - _done) * (_bytes / (double)Math.Max(1, _done - _doneBefore)) : total - _done;
+        progress?.Report(new DownloadProgress(DownloadStage.Downloading, total > 0 ? Math.Clamp(_done / (double)total, 0, 1) * share : null,
+            speed, speed > 0 && left / speed < 360000 ? TimeSpan.FromSeconds(Math.Max(0, left / speed)) : null));
     }
 }
 

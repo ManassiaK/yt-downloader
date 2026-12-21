@@ -56,6 +56,11 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
     /// <summary>The fetched video and audio, not joined yet, and the time in the video at which they start.</summary>
     sealed record Streams(string? Video, string? Audio, double Start);
 
+    /// <summary>What to cut a section from.</summary>
+    /// <param name="Ends">The time by which the cut may end at the latest, when only a part was fetched. The cuts are then checked, and one that isn't complete is an error.</param>
+    /// <param name="Begins">The time at which the files begin, when they begin where the section does and not where the video does.</param>
+    sealed record Fetched(string? Video, string? Audio, double? Ends = null, double? Begins = null);
+
     /// <summary>Runs the download and returns the finished file.</summary>
     /// <param name="partial">Where to continue from. It is updated when the download stops or fails before it is done.</param>
     public async Task<DownloadResult> RunAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default, PartialDownload? partial = null)
@@ -94,19 +99,31 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         Streams streams;
         try
         {
-            streams = await FetchAsync(request, work, fetched, progress, ct);
+            // A live stream that has ended comes in fragments for some hours and as one file after that.
+            // What was kept of the one is no use to the other.
+            if (Formats(request).Any(f => f.IsFragmented))
+            {
+                PieceFile.DeleteAll(work.Streams);
+                streams = await FetchFragmentsAsync(request, work, fetched, progress, ct);
+            }
+            else
+            {
+                FragmentStream.DeleteAll(work.Streams);
+                streams = await FetchAsync(request, work, fetched, progress, ct);
+            }
         }
-        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex) && !PieceFile.AnyStarted(work.Streams))
+        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex) && !PieceFile.AnyStarted(work.Streams) && !FragmentStream.AnyStarted(work.Streams))
         {
             // Nothing came through this way, so yt-dlp gets to try its own.
             work.Clear();
             PieceFile.DeleteAll(work.Streams);
+            FragmentStream.DeleteAll(work.Streams);
             await FetchWithYtDlpAsync(request, work.Streams, progress, ct);
             fetched();
             var video = q.Video is null ? null : Find(work.Streams, q.Video.Id);
             var audio = q.Audio is null ? null : Find(work.Streams, q.Audio.Id);
             if (range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(video, audio, range, request.Cut, work.FullName, null, ct);
+            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(new Fetched(video, audio), range, request.Cut, work.FullName, ct);
         }
 
         string? subtitles = null, subtitleNote = null;
@@ -148,7 +165,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
             progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
             try
             {
-                var cut = await CutAsync(video, audio, range, request.Cut, work.FullName, request.Info.Duration ?? range.End, ct);
+                var cut = await CutAsync(new Fetched(video, audio, Ends: request.Info.Duration ?? range.End), range, request.Cut, work.FullName, ct);
                 fetched();
                 return cut;
             }
@@ -160,7 +177,59 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         fetched();
         if (request.Range is null) return new Streams(video, audio, 0);
         progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-        return await CutAsync(video, audio, request.Range, request.Cut, work.FullName, null, ct);
+        return await CutAsync(new Fetched(video, audio), request.Range, request.Cut, work.FullName, ct);
+    }
+
+    /// <summary>
+    /// Fetches streams that come as numbered fragments, many at once. Of a section, only the fragments
+    /// that hold it are fetched.
+    /// </summary>
+    async Task<Streams> FetchFragmentsAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        var formats = Formats(request).ToList();
+        var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, request.Info.Url, formats.Select(f => f.Id), c));
+        var streams = new List<FragmentStream>();
+        foreach (var f in formats)
+            streams.Add(await FragmentStream.OpenAsync(http, address(f.Id), Path.Combine(work.Streams, $"{f.Id}.{f.Ext}"), async (file, c) => CutPlanner.ParseSpan(await SpanAsync(file, c)), ct));
+        try
+        {
+            // The streams are numbered alike, so the first of them, the picture if there is one, says which fragments are wanted.
+            int first = 0, last = streams.Min(s => s.Last);
+            double? begins = null, ends = null;
+            if (request.Range is { } range)
+            {
+                // One after the other: in a short section both are the same fragment.
+                first = await streams[0].FindAsync(range.Start, ct);
+                last = Math.Min(await streams[0].FindAsync(range.End, ct), last);
+                begins = (await streams[0].SpanAsync(first, ct)).Start;
+                ends = (await streams[0].SpanAsync(last, ct)).End;
+            }
+            // Sound is cut to where the picture turns out to begin, and its fragments don't begin at quite the same times.
+            var runs = streams.Select((s, i) => i == 0 ? (First: first, Last: last) : (First: Math.Max(0, first - 1), Last: Math.Min(s.Last, last + 1))).ToList();
+            var wanted = streams.SelectMany((s, i) => Enumerable.Range(runs[i].First, runs[i].Last - runs[i].First + 1).Select(n => (Stream: s, Number: n))).ToList();
+            var missing = wanted.Where(w => !w.Stream.Has(w.Number)).OrderBy(w => w.Number).ToList();
+            var meter = new ProgressMeter(wanted.Count - missing.Count, wanted.Count, DownloadShare, progress, inSteps: true);
+            await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = FragmentStream.Connections, CancellationToken = ct }, async (w, stop) =>
+            {
+                await w.Stream.FetchAsync(w.Number, meter.Add, stop);
+                meter.Step();
+            });
+
+            if (request.Range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
+            var joined = formats.Select((f, i) => work.PathOf($"joined-{i}.{f.Ext}")).ToList();
+            for (int i = 0; i < streams.Count; i++) await streams[i].JoinAsync(runs[i].First, runs[i].Last, joined[i], ct);
+            string? video = request.Quality.Video is null ? null : joined[0], audio = request.Quality.Audio is null ? null : joined[^1];
+            var cut = request.Range is null ? new Streams(video, audio, 0)
+                : await CutAsync(new Fetched(video, audio, ends, begins), request.Range, request.Cut, work.FullName, ct);
+            fetched();
+            return cut;
+        }
+        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex) && ex is not ConnectionLostException)
+        {
+            // The fragments don't make up the section after all. They are no use to yt-dlp, which fetches the whole stream.
+            FragmentStream.DeleteAll(work.Streams);
+            throw;
+        }
     }
 
     /// <summary>Finds the bytes of a stream that hold a section. All of them when that can't be told.</summary>
@@ -230,29 +299,28 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
     }
 
     /// <summary>Cuts the downloaded streams. A lossless cut can start a little before the time that was asked for.</summary>
-    /// <param name="length">
-    /// The video's length when only a part of the streams was fetched. The cuts are then checked, and
-    /// one that isn't complete is an error.
-    /// </param>
-    async Task<Streams> CutAsync(string? video, string? audio, TimeRange range, CutMode mode, string work, double? length, CancellationToken ct)
+    async Task<Streams> CutAsync(Fetched streams, TimeRange range, CutMode mode, string work, CancellationToken ct)
     {
         double from = range.Start;
+        bool seek = streams.Begins is null;
         string? cutVideo = null, cutAudio = null;
-        if (video is not null)
+        if (streams.Video is { } video)
         {
             cutVideo = Path.Combine(work, "cut-video.mkv");
             bool exact = mode == CutMode.Exact;
-            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, range) : CutPlanner.LosslessVideoArgs(video, cutVideo, range), ct);
+            // An exact cut counts from where the file begins.
+            var inFile = streams.Begins is double begins ? new TimeRange(range.Start - begins, range.End - begins) : range;
+            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, inFile) : CutPlanner.LosslessVideoArgs(video, cutVideo, range, seek), ct);
             var span = await SpanAsync(cutVideo, ct);
             // A lossless cut keeps the video's own times, so its "duration" is the time it ends at.
-            if (length is double all) CutPlanner.CheckComplete(span, exact ? 0 : range.Start, Math.Min(range.End, all) - (exact ? range.Start : 0));
+            if (streams.Ends is double ends) CutPlanner.CheckComplete(span, exact ? 0 : range.Start, Math.Min(range.End, ends) - (exact ? range.Start : 0));
             if (!exact) from = CutPlanner.ParseStartTime(span, range.Start);
         }
-        if (audio is not null)
+        if (streams.Audio is { } audio)
         {
             cutAudio = Path.Combine(work, "cut-audio.mka");
-            await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, range.End), ct);
-            if (length is double all) CutPlanner.CheckComplete(await SpanAsync(cutAudio, ct), 0, Math.Min(range.End, all) - from);
+            await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, range.End, seek), ct);
+            if (streams.Ends is double ends) CutPlanner.CheckComplete(await SpanAsync(cutAudio, ct), 0, Math.Min(range.End, ends) - from);
         }
         return new Streams(cutVideo, cutAudio, from);
     }

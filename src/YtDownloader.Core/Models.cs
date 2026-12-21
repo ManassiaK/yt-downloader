@@ -31,6 +31,12 @@ public sealed record StreamFormat(
     /// <summary>Direct (DASH) streams download at full speed; HLS ones are listed but not used.</summary>
     public bool IsDirect => Protocol.StartsWith("http", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// True for a stream that comes as numbered fragments instead of one file. YouTube serves a live
+    /// stream that way for some hours after it has ended.
+    /// </summary>
+    public bool IsFragmented => Protocol.Equals("http_dash_segments", StringComparison.OrdinalIgnoreCase);
+
     public string VideoCodecName => VideoCodec switch
     {
         null => "",

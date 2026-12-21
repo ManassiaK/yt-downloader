@@ -24,8 +24,7 @@ public sealed class PieceFile : IDisposable
     /// <summary>What these files are called. What is in them is listed beside them, under the same name plus ".done".</summary>
     public const string Extension = ".pieces";
     const string ListExtension = ".done";
-    const int Connections = 16, Attempts = 6;
-    static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    const int Connections = 16;
 
     readonly HttpClient _http;
     readonly AddressSource _address;
@@ -124,55 +123,21 @@ public sealed class PieceFile : IDisposable
     /// Fills the buffer from one place in the stream, trying again when the connection fails.
     /// Returns how much there was to read, which is less at the end, and the size of the whole stream.
     /// </summary>
-    static async Task<(int Length, long Size)> ReadAsync(HttpClient http, AddressSource source, TimeSpan pause, long from, Memory<byte> buffer, Action<int>? received, CancellationToken ct)
-    {
-        var address = await source(null, ct);
-        for (int attempt = 1; ; attempt++)
-        {
-            int got = 0;
-            bool refused = false;
-            string problem;
-            try
+    static Task<(int Length, long Size)> ReadAsync(HttpClient http, AddressSource source, TimeSpan pause, long from, Memory<byte> buffer, Action<int>? received, CancellationToken ct) =>
+        VideoServer.AskAsync<(int Length, long Size)>(http, source, pause,
+            address =>
             {
-                // Runs out when nothing arrives for a while, not when a piece takes long.
-                using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                quiet.CancelAfter(Patience);
-                using var request = StreamSources.Request(address.Url, address.Headers);
+                var request = StreamSources.Request(address.Url, address.Headers);
                 request.Headers.Range = new(from, from + buffer.Length - 1);
-                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, quiet.Token);
-                if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new ToolException("HTTP Error 429: Too Many Requests");
-                if (response.StatusCode == HttpStatusCode.PartialContent && response.Content.Headers.ContentRange is { Length: long size, From: long start } && start == from)
-                {
-                    int length = (int)Math.Min(buffer.Length, size - from);
-                    await using var body = await response.Content.ReadAsStreamAsync(quiet.Token);
-                    int read;
-                    while (got < length && (read = await body.ReadAsync(buffer[got..length], quiet.Token)) > 0)
-                    {
-                        got += read;
-                        received?.Invoke(read);
-                        quiet.CancelAfter(Patience);
-                    }
-                    if (got == length) return (length, size);
-                    problem = "The connection to YouTube broke off.";
-                }
-                else
-                {
-                    refused = true;
-                    problem = $"YouTube refused to send the video (HTTP {(int)response.StatusCode}).";
-                }
-            }
-            catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+                return request;
+            },
+            async (response, read) =>
             {
-                problem = "The connection to YouTube broke off.";
-            }
-            if (got > 0) received?.Invoke(-got);
-            // What two new addresses don't cure, more of them won't either.
-            if (attempt == (refused ? 3 : Attempts)) throw new ToolException(problem);
-            await Task.Delay(pause * attempt, ct);
-            // A server that keeps failing may work under another address. Without any connection, asking for one says so.
-            if (refused || attempt >= 3) address = await source(address, ct);
-        }
-    }
+                if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not { Length: long size, From: long start } || start != from) return null;
+                int length = (int)Math.Min(buffer.Length, size - from), got = 0, n;
+                while (got < length && (n = await read(buffer[got..length])) > 0) got += n;
+                return got == length ? (length, size) : throw VideoServer.BrokeOff();
+            }, received, ct);
 
     /// <summary>Closes the file and writes down what is in it, so that it can be continued.</summary>
     public void Dispose()

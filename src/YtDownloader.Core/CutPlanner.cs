@@ -14,9 +14,10 @@ public static class CutPlanner
     /// on a keyframe, so the result starts at or before the requested start; which keyframe the
     /// tool picks can't be predicted reliably, so the real start is read back afterwards.
     /// </summary>
-    public static string[] LosslessVideoArgs(string input, string output, TimeRange range) =>
+    /// <param name="seek">False for a file that begins where the cut should: there is nothing to skip, and no index to find it by.</param>
+    public static string[] LosslessVideoArgs(string input, string output, TimeRange range, bool seek = true) =>
     [
-        "-v", "error", "-y", "-ss", Timecode.ForTool(range.Start), "-copyts", "-i", input,
+        "-v", "error", "-y", .. seek ? new[] { "-ss", Timecode.ForTool(range.Start) } : [], "-copyts", "-i", input,
         "-to", Timecode.ForTool(range.End), "-map", "0:v:0", "-c", "copy", output,
     ];
 
@@ -32,6 +33,16 @@ public static class CutPlanner
     {
         double t = Field(span, 0);
         return t >= 0 && t <= requestedStart + 0.05 ? t : requestedStart;
+    }
+
+    /// <summary>
+    /// Reads the times at which a file that keeps its video's own times starts and ends. There the
+    /// "duration" is the time it ends at. Throws when they are missing.
+    /// </summary>
+    public static (double Start, double End) ParseSpan(string span)
+    {
+        double start = Field(span, 0), end = Field(span, 1);
+        return start >= 0 && end > start ? (start, end) : throw new ToolException("A part of the stream doesn't say which time it holds.");
     }
 
     /// <summary>Throws when a cut starts too late or stops too early. A stream can be a little shorter than its video.</summary>
@@ -52,9 +63,10 @@ public static class CutPlanner
     /// Stream-copies audio from an exact time. The first seek is coarse and lands up to 30 seconds
     /// early; the second trims to the exact time, so nothing far from the section is read.
     /// </summary>
-    public static string[] AudioArgs(string input, string output, double from, double end) =>
+    /// <param name="seek">False for a file that begins shortly before the cut: there the first seek has no index to go by.</param>
+    public static string[] AudioArgs(string input, string output, double from, double end, bool seek = true) =>
     [
-        "-v", "error", "-y", "-ss", Timecode.ForTool(Math.Max(0, from - 30)), "-copyts", "-i", input,
+        "-v", "error", "-y", .. seek ? new[] { "-ss", Timecode.ForTool(Math.Max(0, from - 30)) } : [], "-copyts", "-i", input,
         "-ss", Timecode.ForTool(from), "-to", Timecode.ForTool(end), "-map", "0:a:0", "-c", "copy", output,
     ];
 

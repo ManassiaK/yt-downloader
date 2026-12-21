@@ -90,6 +90,14 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
     public sealed record Head(int Number, double Time)
     {
         public double PieceLength => Number > 0 && Time > 0 ? Time / Number : 5;
+
+        /// <summary>Reads it from the headers that come with every piece of a stream. Null when they are missing.</summary>
+        public static Head? Read(HttpResponseMessage response)
+        {
+            double? Value(string name) => response.Headers.TryGetValues(name, out var v)
+                && double.TryParse(v.First(), CultureInfo.InvariantCulture, out var n) ? n : null;
+            return Value("X-Head-Seqnum") is double number ? new Head((int)number, (Value("X-Head-Time-Millis") ?? 0) / 1000) : null;
+        }
     }
 
     /// <summary>
@@ -116,10 +124,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
             using var request = StreamSources.Request(address, headers);
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             response.EnsureSuccessStatusCode();
-            double? Value(string name) => response.Headers.TryGetValues(name, out var v)
-                && double.TryParse(v.First(), CultureInfo.InvariantCulture, out var n) ? n : null;
-            if (Value("X-Head-Seqnum") is double number)
-                return new Head((int)number, (Value("X-Head-Time-Millis") ?? 0) / 1000);
+            if (Head.Read(response) is { } head) return head;
         }
         catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested)) { } // No connection, or no answer in time.
         throw new ToolException("YouTube didn't say how far back this stream goes. Try again.");
