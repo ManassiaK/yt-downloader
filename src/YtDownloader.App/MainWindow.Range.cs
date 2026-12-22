@@ -39,6 +39,14 @@ public partial class MainWindow
         thumb.RaiseEvent(new MouseButtonEventArgs(e.MouseDevice, e.Timestamp, MouseButton.Left) { RoutedEvent = MouseLeftButtonDownEvent });
     }
 
+    /// <summary>In a narrow window the preview frames are smaller, so that the words between the boxes still fit.</summary>
+    void RangeGrid_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        double width = RangeGrid.ActualWidth < 660 ? 88 : 144;
+        StartFrame.Width = EndFrame.Width = width;
+        StartFrame.Height = EndFrame.Height = width * 9 / 16;
+    }
+
     void RangeBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter) ApplyRangeBoxes(ReferenceEquals(sender, StartBox));

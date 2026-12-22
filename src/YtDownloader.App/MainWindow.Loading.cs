@@ -60,9 +60,8 @@ public partial class MainWindow
         }
 
         SetBusy(true, canCancel: true);
-        ShowMessage("Reading the link…");
-        Progress.IsIndeterminate = true;
-        WholePlaylistButton.Visibility = Visibility.Collapsed;
+        _offersPlaylist = false;
+        ShowWork("Reading the link…");
         ShowButton.Visibility = Visibility.Collapsed;
         StatusText.Text = "";
         try
@@ -81,7 +80,7 @@ public partial class MainWindow
         }
         finally
         {
-            Progress.IsIndeterminate = false;
+            EndWork();
             SetBusy(false);
         }
     }
@@ -101,7 +100,7 @@ public partial class MainWindow
         SubtitlePanel.Visibility = SubtitleBox.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
         ShowOnly(VideoPanel);
         VideoPanel.ScrollToTop();
-        WholePlaylistButton.Visibility = offerPlaylist ? Visibility.Visible : Visibility.Collapsed;
+        _offersPlaylist = offerPlaylist;
 
         TitleText.Text = info.Title;
         _duration = info.Duration ?? 0;
@@ -150,7 +149,7 @@ public partial class MainWindow
         else if (_qualities.Count == 0)
             ShowMessage("No downloadable streams were found for this video.", error: true);
         else
-            ShowMessage(offerPlaylist ? "This link is also part of a playlist." : "");
+            ShowMessage("");
         UpdateDownloadButton();
     }
 
@@ -170,18 +169,24 @@ public partial class MainWindow
             ToolTip = $"{title} ({Timecode.Format(start)} to {Timecode.Format(end)})",
             Tag = new TimeRange(start, end),
         };
-        chip.Click += (_, _) => SetRange(start, end);
+        // Not on a click, because a screen reader can press it without one. Pressed again it stays chosen.
+        chip.Checked += Choose;
+        chip.Unchecked += Choose;
         ChapterPanel.Children.Add(chip);
+
+        void Choose(object sender, RoutedEventArgs e) { if (!_markingChapter) SetRange(start, end); }
     }
 
     /// <summary>Marks the chapter that is chosen now, if it is exactly one.</summary>
     void MarkChapter()
     {
+        _markingChapter = true;
         foreach (ToggleButton chip in ChapterPanel.Children)
         {
             var range = (TimeRange)chip.Tag;
             chip.IsChecked = Math.Abs(range.Start - StartSlider.Value) < 0.01 && Math.Abs(range.End - EndSlider.Value) < 0.01;
         }
+        _markingChapter = false;
     }
 
     void ShowPlaylist(PlaylistInfo playlist)

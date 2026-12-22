@@ -24,5 +24,7 @@
     <SolidColorBrush x:Key="OnInverse" Color="#F2F2F2" />
     <SolidColorBrush x:Key="DisabledFill" Color="#1F1F1F1F" />
     <SolidColorBrush x:Key="DisabledText" Color="#611F1F1F" />
+    <!-- Drawn around boxes and menus, but only to be seen in high contrast. -->
+    <SolidColorBrush x:Key="Edge" Color="Transparent" />
     <SolidColorBrush x:Key="Scrim" Color="#52000000" />
 </ResourceDictionary>

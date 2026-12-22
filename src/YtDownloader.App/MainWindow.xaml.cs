@@ -60,6 +60,10 @@ public partial class MainWindow : Window
     readonly Dictionary<string, Task<BitmapSource?>> _sheets = [];
     int _previewVersion;
     readonly List<TimeRange> _sections = [];
+    /// <summary>True while a video is shown whose link is also part of a playlist.</summary>
+    bool _offersPlaylist;
+    /// <summary>True while the chapters are brought in line with the range, which isn't a choice.</summary>
+    bool _markingChapter;
     /// <summary>True while the start or end box holds something that isn't a usable time.</summary>
     bool _badRange;
     QueueSlot? _slot;
@@ -114,13 +118,13 @@ public partial class MainWindow : Window
     async Task PrepareToolsAsync()
     {
         SetBusy(true);
-        Progress.IsIndeterminate = true;
+        ShowWork("Starting…");
         try
         {
-            var status = new Progress<string>(text => ShowMessage(text));
+            // The last report can arrive after the work has ended.
+            var status = new Progress<string>(text => { if (Progress.IsIndeterminate) ShowWork(text); });
             _tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
             ApplyTools();
-            ShowMessage("");
         }
         catch (OperationCanceledException) when (_cts!.IsCancellationRequested)
         {
@@ -133,7 +137,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            Progress.IsIndeterminate = false;
+            EndWork();
             SetBusy(false);
             if (_client is null) LoadButton.IsEnabled = PasteButton.IsEnabled = false;
         }
@@ -239,7 +243,7 @@ public partial class MainWindow : Window
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
         }
-        LoadButton.IsEnabled = PasteButton.IsEnabled = FolderButton.IsEnabled = !busy;
+        LoadButton.IsEnabled = PasteButton.IsEnabled = WholePlaylistButton.IsEnabled = FolderButton.IsEnabled = !busy;
         VideoPanel.IsEnabled = PlaylistPanel.IsEnabled = !busy;
         CancelButton.IsEnabled = busy && canCancel;
         UpdateDownloadButton();
@@ -248,11 +252,38 @@ public partial class MainWindow : Window
     void ShowMessage(string text, bool error = false, bool saysPaused = false)
     {
         _saysPaused = saysPaused;
+        // The offer to load the whole playlist stands until the next link, so it comes back when there is nothing else to say.
+        if (text.Length == 0 && _offersPlaylist) text = "This link is also part of a playlist.";
         MessageRoom.IsOpen = text.Length > 0;
         // One that goes away keeps its words until it is gone.
         if (text.Length == 0) return;
         MessageText.Text = text;
         Ui.SetIsWrong(MessageBar, error);
+        WholePlaylistButton.Visibility = _offersPlaylist && !error ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>Says what the app is busy with: below the big shape while nothing is loaded yet, otherwise at the top.</summary>
+    void ShowWork(string text)
+    {
+        bool empty = EmptyPanel.Visibility == Visibility.Visible;
+        ShowMessage(empty ? "" : text);
+        if (empty) ShowEmpty(text, EmptyHint.Visibility == Visibility.Visible, Visibility.Hidden);
+        Progress.IsIndeterminate = true;
+    }
+
+    void EndWork()
+    {
+        Progress.IsIndeterminate = false;
+        ShowEmpty("What do you want to download?", fade: true, Visibility.Visible);
+    }
+
+    void ShowEmpty(string title, bool fade, Visibility hint)
+    {
+        EmptyTitle.Text = title;
+        EmptyHint.Visibility = hint;
+        if (!fade) return;
+        Motion.Go(EmptyTitle, OpacityProperty, 1, Spring.SlowEffects, from: 0);
+        Motion.Go(EmptyHint, OpacityProperty, 1, Spring.SlowEffects, from: 0);
     }
 
     /// <summary>Lets a part of the window rise into place when it comes up.</summary>

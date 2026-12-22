@@ -120,7 +120,7 @@ public static class Ui
 
 /// <summary>
 /// The corners of a row in a list whose rows are separate pieces: round where the list begins and ends,
-/// nearly square between two rows. Takes the row's index and the number of rows.
+/// nearly square between two rows. Takes the row, its AlternationIndex and the number of rows.
 /// </summary>
 public sealed class SegmentCorner : IMultiValueConverter
 {
@@ -129,7 +129,10 @@ public sealed class SegmentCorner : IMultiValueConverter
     public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture)
     {
         ArgumentNullException.ThrowIfNull(values);
-        if (values is not [int index, int count]) return new CornerRadius(Inner);
+        if (values is not [DependencyObject row, int index, int count]) return new CornerRadius(Inner);
+        // The AlternationIndex says when a row has moved, but in a long list it is wrong after a jump: WPF goes on
+        // counting from the last row it made. So the place itself comes from the list.
+        if (ItemsControl.ItemsControlFromItemContainer(row)?.ItemContainerGenerator.IndexFromContainer(row) is int place and >= 0) index = place;
         double top = index == 0 ? Outer : Inner, bottom = index == count - 1 ? Outer : Inner;
         return new CornerRadius(top, top, bottom, bottom);
     }

@@ -20,7 +20,6 @@ public sealed class Surface : Decorator
 
     public static readonly DependencyProperty FillProperty = Register<Brush?>(nameof(Fill), null, (o, e) => ((Surface)o).OnFillChanged((Brush?)e.OldValue));
     public static readonly DependencyProperty StrokeProperty = Register<Brush?>(nameof(Stroke), null);
-    public static readonly DependencyProperty StrokeWidthProperty = Register(nameof(StrokeWidth), 1.0);
     public static readonly DependencyProperty CornerProperty = Register(nameof(Corner), new CornerRadius(999), (o, e) => ((Surface)o).OnCornerChanged((CornerRadius)e.OldValue));
     /// <summary>Every corner while it is held down. Not set, it follows from the height, as it does for buttons.</summary>
     public static readonly DependencyProperty PressedCornerProperty = Register(nameof(PressedCorner), double.NaN);
@@ -60,7 +59,6 @@ public sealed class Surface : Decorator
 
     public Brush? Fill { get => (Brush?)GetValue(FillProperty); set => SetValue(FillProperty, value); }
     public Brush? Stroke { get => (Brush?)GetValue(StrokeProperty); set => SetValue(StrokeProperty, value); }
-    public double StrokeWidth { get => (double)GetValue(StrokeWidthProperty); set => SetValue(StrokeWidthProperty, value); }
     public CornerRadius Corner { get => (CornerRadius)GetValue(CornerProperty); set => SetValue(CornerProperty, value); }
     public double PressedCorner { get => (double)GetValue(PressedCornerProperty); set => SetValue(PressedCornerProperty, value); }
     public double HoverCorner { get => (double)GetValue(HoverCornerProperty); set => SetValue(HoverCornerProperty, value); }
@@ -154,8 +152,8 @@ public sealed class Surface : Decorator
     protected override void OnRender(DrawingContext drawingContext)
     {
         ArgumentNullException.ThrowIfNull(drawingContext);
-        var stroke = Stroke;
-        double edge = stroke is null ? 0 : StrokeWidth;
+        var stroke = Stroke ?? (Theme.IsContrast && Fill is SolidColorBrush { Color.A: 255 } ? TextElement.GetForeground(this) : null);
+        double edge = stroke is null ? 0 : 1;
         if (ActualWidth <= edge || ActualHeight <= edge) return;
         var area = new Rect(edge / 2, edge / 2, ActualWidth - edge, ActualHeight - edge);
         var shape = Outline(area);

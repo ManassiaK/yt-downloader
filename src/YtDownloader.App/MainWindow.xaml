@@ -36,6 +36,7 @@
         <!-- The link -->
         <Border x:Name="SearchPill" Grid.Row="1" Height="60" CornerRadius="30" Margin="16,14,16,0" MaxWidth="900" Background="{DynamicResource Card}" Cursor="IBeam" MouseLeftButtonDown="SearchPill_MouseDown">
             <Grid>
+                <Border BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="30" />
                 <Border BorderBrush="{DynamicResource Primary}" BorderThickness="2" CornerRadius="30" Opacity="0">
                     <Border.Style>
                         <Style TargetType="Border">
@@ -109,14 +110,22 @@
         </StackPanel>
 
         <!-- Nothing loaded yet -->
-        <StackPanel x:Name="EmptyPanel" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="32,8">
-            <Grid Width="168" Height="168">
-                <local:Cookie Fill="{DynamicResource PrimaryTone}" IsBusy="{Binding IsIndeterminate, ElementName=Progress}" />
-                <local:Icon Data="{StaticResource IconDownload}" Foreground="{DynamicResource OnPrimaryTone}" Size="72" />
-            </Grid>
-            <TextBlock Text="What do you want to download?" FontSize="30" TextAlignment="Center" TextWrapping="Wrap" Margin="0,28,0,0" />
-            <TextBlock Text="A video, a part of one, a playlist, a channel or a live stream" Foreground="{DynamicResource Quiet}" FontSize="16" TextAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,0" />
-        </StackPanel>
+        <Grid x:Name="EmptyPanel" Grid.Row="3" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="32,8">
+            <Grid.RowDefinitions>
+                <RowDefinition />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <!-- With little room, as above a full queue on a small screen, the shape gets smaller and the words don't. -->
+            <Viewbox StretchDirection="DownOnly">
+                <Grid Width="168" Height="168">
+                    <local:Cookie Fill="{DynamicResource PrimaryTone}" IsBusy="{Binding IsIndeterminate, ElementName=Progress}" />
+                    <local:Icon Data="{StaticResource IconDownload}" Foreground="{DynamicResource OnPrimaryTone}" Size="72" />
+                </Grid>
+            </Viewbox>
+            <TextBlock x:Name="EmptyTitle" Grid.Row="1" Text="What do you want to download?" FontSize="30" TextAlignment="Center" TextWrapping="Wrap" Margin="0,28,0,0" />
+            <TextBlock x:Name="EmptyHint" Grid.Row="2" Text="A video, a part of one, a playlist, a channel or a live stream" Foreground="{DynamicResource Quiet}" FontSize="16" TextAlignment="Center" TextWrapping="Wrap" Margin="0,10,0,0" />
+        </Grid>
 
         <!-- One video -->
         <ScrollViewer x:Name="VideoPanel" Grid.Row="3" Style="{StaticResource PageScroller}" Visibility="Collapsed" Margin="16,8,16,0" MaxWidth="900">
@@ -139,16 +148,7 @@
                     <TextBlock Text="Part to download" Style="{StaticResource GroupName}" />
                     <Border Background="{DynamicResource Card}" CornerRadius="28" Padding="20,20,20,10">
                         <StackPanel>
-                            <Grid x:Name="RangeGrid">
-                                <Grid.Style>
-                                    <Style TargetType="Grid">
-                                        <Style.Triggers>
-                                            <Trigger Property="IsEnabled" Value="False">
-                                                <Setter Property="Opacity" Value="0.5" />
-                                            </Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </Grid.Style>
+                            <Grid x:Name="RangeGrid" SizeChanged="RangeGrid_SizeChanged">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="112" />
@@ -173,7 +173,16 @@
                                         <Image x:Name="EndPreview" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Grid>
                                 </local:Rounded>
-                                <Grid Grid.Row="1" Grid.ColumnSpan="5" Height="48" Margin="-4,16,-4,0">
+                                <Grid Grid.Row="1" Grid.ColumnSpan="5" Height="48" Margin="-10,16,-10,0">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Style.Triggers>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.5" />
+                                                </Trigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
                                     <local:RangeTrack x:Name="RangeLine" Cursor="Hand" MouseLeftButtonDown="RangeLine_MouseDown"
                                                       Start="{Binding Value, ElementName=StartSlider}" End="{Binding Value, ElementName=EndSlider}" Maximum="{Binding Maximum, ElementName=EndSlider}"
                                                       Chosen="{DynamicResource Primary}" OnChosen="{DynamicResource OnPrimary}" Rest="{DynamicResource Tone}" OnRest="{DynamicResource OnTone}" />
@@ -297,6 +306,7 @@
                                 <Setter Property="local:Ui.Corner">
                                     <Setter.Value>
                                         <MultiBinding Converter="{StaticResource SegmentCorner}">
+                                            <Binding RelativeSource="{RelativeSource Self}" />
                                             <Binding Path="(ItemsControl.AlternationIndex)" RelativeSource="{RelativeSource Self}" />
                                             <Binding Path="Items.Count" RelativeSource="{RelativeSource AncestorType=ListBox}" />
                                         </MultiBinding>
@@ -316,16 +326,26 @@
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="88" />
+                                <ColumnDefinition Width="94" />
                                 <ColumnDefinition Width="88" />
                             </Grid.ColumnDefinitions>
                             <CheckBox IsChecked="{Binding Selected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="{Binding Title}" VerticalAlignment="Center" Margin="0,0,8,0" />
                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,6,12,6">
+                                <!-- The boxes beside it fade by themselves. -->
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter Property="Opacity" Value="0.5" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
                                 <TextBlock Text="{Binding Title}" ToolTip="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <DockPanel Margin="0,2,0,0">
                                     <TextBlock x:Name="Length" Text="{Binding Length}" FontSize="12.5" Margin="0,0,10,0" />
                                     <TextBlock x:Name="Status" Text="{Binding Status}" ToolTip="{Binding Status}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                </DockPanel>
                             </StackPanel>
                             <TextBox Grid.Column="2" Text="{Binding Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" local:Ui.Hint="Start" ToolTip="Leave empty to start at the beginning" AutomationProperties.Name="Start" Margin="0,0,6,0" />
                             <TextBox Grid.Column="3" Text="{Binding End, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" local:Ui.Hint="End" ToolTip="Leave empty to go to the end" AutomationProperties.Name="End" />
@@ -361,7 +381,7 @@
                 </Grid.RowDefinitions>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Queue" FontSize="16" FontWeight="Medium" />
-                    <TextBlock x:Name="QueueTitle" Style="{StaticResource Small}" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="QueueTitle" Style="{StaticResource Small}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <WrapPanel x:Name="QueueButtons" Grid.Column="1" VerticalAlignment="Center">
                     <Button x:Name="RetryFailedButton" Style="{StaticResource TextButton}" Content="Retry failed" local:Ui.Icon="{StaticResource IconRefresh}" Height="36" Click="RetryFailed_Click" />
@@ -440,7 +460,7 @@
         <!-- Where it goes, and the main button -->
         <Border x:Name="BottomBar" Grid.Row="5" Grid.ColumnSpan="2" Background="{DynamicResource Card}" CornerRadius="28" Padding="12" Margin="16,10,16,16" MaxWidth="900">
             <StackPanel>
-                <DockPanel Margin="12,0,0,8">
+                <DockPanel Margin="16,0,0,8">
                     <DockPanel.Style>
                         <Style TargetType="DockPanel">
                             <Style.Triggers>
@@ -482,7 +502,7 @@
         <Grid x:Name="SignInLayer" Grid.RowSpan="6" Grid.ColumnSpan="2" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="SignInLayer_KeyDown">
             <Border x:Name="SignInScrim" Background="{DynamicResource Scrim}" Opacity="0" MouseLeftButtonDown="SignInLayer_MouseDown" />
             <local:Unfold x:Name="SignInCard" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,56,16,16" RenderTransformOrigin="1,0">
-                <Border Width="380" CornerRadius="28" Background="{DynamicResource Menu}" Padding="16,20,16,18">
+                <Border Width="380" CornerRadius="28" Background="{DynamicResource Menu}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" Padding="16,20,16,18">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                         <StackPanel>
                             <DockPanel Margin="8,0,0,0">

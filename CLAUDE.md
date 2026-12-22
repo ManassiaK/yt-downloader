@@ -29,10 +29,11 @@ In `src/YtDownloader.Core`:
 
 What it looks like is in `src/YtDownloader.App/Look`:
 
-- `Light.xaml` and `Dark.xaml` hold the same colours by the same names. `Theme` swaps them while the app runs, so they are always `DynamicResource`, also in code (`SetResourceReference`).
+- `Light.xaml`, `Dark.xaml` and `Contrast.xaml` (for high contrast in Windows) hold the same colours by the same names. `Theme` swaps them while the app runs, so they are always `DynamicResource`, also in code (`SetResourceReference`).
 - `Controls.xaml` has the style of every control. WPF's own theme isn't used, so a kind of control that isn't in there yet looks like Windows 7.
 - `Surface` draws what can be pressed, `Marks.cs` switches, ticks, dots and slider handles, `Drawings.cs` the icons, the wavy progress line, the range line and the shape that shows loading. `Opening.cs` has what unfolds (menus, tips, the sign-in card) and what makes room for itself. `Ui` has the attached properties.
 - Everything that moves goes through `Motion`, which has Google's own springs and curves and does nothing gradually when Windows' animations are off. The numbers are from Jetpack Compose and material-web, so look there before changing one. Buttons never swing past their shape, rows and switches do.
+- Act on `Checked` and not on `Click` for something that is chosen: a screen reader chooses it without a click. The second line of a choice is its help text.
 - While a button is held down the pointer counts as being on the button and not on what is in it, so `Surface` gets that from the button (`IsLit`). A popup stands where its outermost part is, so that part must not be the one that is scaled.
 - One main button (`MainButton`) stands out at a time, text is in sentence case and only Regular or Medium, and lists are rows with 2 between them and round outer corners.
 

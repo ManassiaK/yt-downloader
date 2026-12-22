@@ -7,7 +7,6 @@
     <!-- Google Sans has Latin, Cyrillic, Greek and many more scripts, but not Chinese, Japanese or Korean, which Windows' own fonts fill in. -->
     <FontFamily x:Key="AppFont">/YtDownloader.App;component/Fonts/#Google Sans, Segoe UI</FontFamily>
     <local:SegmentCorner x:Key="SegmentCorner" />
-    <BooleanToVisibilityConverter x:Key="VisibleWhen" />
     <CornerRadius x:Key="FirstSegment">16,16,4,4</CornerRadius>
     <CornerRadius x:Key="MiddleSegment">4</CornerRadius>
     <CornerRadius x:Key="LastSegment">4,4,16,16</CornerRadius>
@@ -136,6 +135,8 @@
 
     <!-- A choice in a list of which one is chosen, with room for something of its own below its name. -->
     <Style TargetType="RadioButton">
+        <!-- A screen reader doesn't see the second line, because it is part of the look. -->
+        <Setter Property="AutomationProperties.HelpText" Value="{Binding (local:Ui.Support), RelativeSource={RelativeSource Self}, TargetNullValue=''}" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource RowFocus}" />
         <Setter Property="Background" Value="{DynamicResource Card}" />
         <Setter Property="Foreground" Value="{DynamicResource Text}" />
@@ -203,17 +204,9 @@
                         <DockPanel Margin="{TemplateBinding Padding}">
                             <local:SwitchMark DockPanel.Dock="Right" IsOn="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}" IsPressed="{TemplateBinding IsPressed}" Line="{DynamicResource Outline}" Back="{DynamicResource Field}"
                                               Main="{DynamicResource Primary}" OnMain="{DynamicResource OnPrimary}" Margin="16,0,0,0" VerticalAlignment="Center" />
-                            <StackPanel VerticalAlignment="Center">
-                                <ContentPresenter />
-                                <TextBlock x:Name="Support" Text="{TemplateBinding local:Ui.Support}" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,1,0,0" />
-                            </StackPanel>
+                            <ContentPresenter VerticalAlignment="Center" />
                         </DockPanel>
                     </local:Surface>
-                    <ControlTemplate.Triggers>
-                        <Trigger Property="local:Ui.Support" Value="{x:Null}">
-                            <Setter TargetName="Support" Property="Visibility" Value="Collapsed" />
-                        </Trigger>
-                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -245,6 +238,7 @@
                 <ControlTemplate TargetType="TextBox">
                     <Grid x:Name="Shape">
                         <Border Background="{TemplateBinding Background}" CornerRadius="10" />
+                        <Border BorderBrush="{DynamicResource Edge}" BorderThickness="1" CornerRadius="10" />
                         <Border x:Name="Ring" BorderBrush="{DynamicResource Primary}" BorderThickness="2" CornerRadius="10" Opacity="0" />
                         <!-- The text box gives its padding to the text itself; the other two have to be told. -->
                         <DockPanel VerticalAlignment="{TemplateBinding VerticalContentAlignment}" Margin="2">
@@ -315,6 +309,7 @@
             <Border Margin="12,4,12,16" CornerRadius="16" Background="{DynamicResource Menu}" Padding="4">
                 <ContentPresenter />
             </Border>
+            <Border Margin="12,4,12,16" CornerRadius="16" BorderBrush="{DynamicResource Edge}" BorderThickness="1" IsHitTestVisible="False" />
         </Grid>
     </ControlTemplate>
 
@@ -453,7 +448,6 @@
     <Style x:Key="RangeHandle" TargetType="Slider">
         <Setter Property="SmallChange" Value="1" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-        <Setter Property="Foreground" Value="{DynamicResource Primary}" />
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Slider">
@@ -579,11 +573,6 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
-        <Style.Triggers>
-            <Trigger Property="IsEnabled" Value="False">
-                <Setter Property="Opacity" Value="0.5" />
-            </Trigger>
-        </Style.Triggers>
     </Style>
     <!-- A short list on a page that scrolls itself. -->
     <Style x:Key="WholeList" TargetType="ListBox" BasedOn="{StaticResource {x:Type ListBox}}">
@@ -594,6 +583,11 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Opacity" Value="0.5" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
     <Style TargetType="ListBoxItem">
         <Setter Property="Background" Value="{DynamicResource Card}" />
@@ -607,6 +601,7 @@
         <Setter Property="local:Ui.Corner">
             <Setter.Value>
                 <MultiBinding Converter="{StaticResource SegmentCorner}">
+                    <Binding RelativeSource="{RelativeSource Self}" />
                     <Binding Path="(ItemsControl.AlternationIndex)" RelativeSource="{RelativeSource Self}" />
                     <Binding Path="Items.Count" RelativeSource="{RelativeSource AncestorType=ListBox}" />
                 </MultiBinding>

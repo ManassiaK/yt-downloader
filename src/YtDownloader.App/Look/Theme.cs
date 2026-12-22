@@ -2,13 +2,14 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace YtDownloader.App;
 
 /// <summary>
 /// Light or dark. The app follows Windows, also when Windows changes while it is open, until the
-/// other one is chosen in the window.
+/// other one is chosen in the window. In high contrast the colours are always those chosen in Windows.
 /// </summary>
 static class Theme
 {
@@ -17,6 +18,9 @@ static class Theme
     static string? _choice;
 
     public static bool IsDark { get; private set; }
+
+    /// <summary>True while Windows is in high contrast, where shapes need an outline to be seen.</summary>
+    public static bool IsContrast { get; private set; }
 
     /// <summary>True while the colours are being replaced, which happens at once and not by fading.</summary>
     public static bool IsChanging { get; private set; }
@@ -31,16 +35,19 @@ static class Theme
     {
         _choice = choice;
         Show(choice is null ? WindowsIsDark : choice == "dark");
-        // Windows says that a general setting changed, and not which.
+        // Windows says what kind of setting changed, and not which. WPF has to have heard of it as well, so this comes after.
         SystemEvents.UserPreferenceChanged += (_, e) =>
         {
-            if (e.Category == UserPreferenceCategory.General) Application.Current?.Dispatcher.BeginInvoke(FollowWindows);
+            if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Accessibility or UserPreferenceCategory.Color)
+                Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, FollowWindows);
         };
     }
 
     static void FollowWindows()
     {
-        if (_choice is null && WindowsIsDark != IsDark) Show(!IsDark);
+        bool dark = _choice is null ? WindowsIsDark : IsDark;
+        // Which colours high contrast has can change as well.
+        if (dark != IsDark || IsContrast || SystemParameters.HighContrast) Show(dark);
     }
 
     /// <summary>Changes to the other one, and gives the choice to remember: null when that is what Windows uses anyway.</summary>
@@ -50,14 +57,15 @@ static class Theme
         return _choice = IsDark == WindowsIsDark ? null : IsDark ? "dark" : "light";
     }
 
-    public static void Show(bool dark)
+    static void Show(bool dark)
     {
         IsDark = dark;
+        IsContrast = SystemParameters.HighContrast;
         IsChanging = true;
         // The colours are the first of the app's resources; everything else looks them up there.
         Application.Current.Resources.MergedDictionaries[0] = new ResourceDictionary
         {
-            Source = new Uri($"/YtDownloader.App;component/Look/{(dark ? "Dark" : "Light")}.xaml", UriKind.Relative),
+            Source = new Uri($"/YtDownloader.App;component/Look/{(IsContrast ? "Contrast" : dark ? "Dark" : "Light")}.xaml", UriKind.Relative),
         };
         IsChanging = false;
         foreach (Window window in Application.Current.Windows) ColorTitleBar(window);

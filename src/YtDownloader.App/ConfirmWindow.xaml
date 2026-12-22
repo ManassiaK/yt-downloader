@@ -8,7 +8,7 @@
         <Grid.RenderTransform>
             <TranslateTransform x:Name="Slide" Y="-50" />
         </Grid.RenderTransform>
-        <Border x:Name="Card" CornerRadius="28" Background="{DynamicResource Menu}" Opacity="0">
+        <Border x:Name="Card" CornerRadius="28" Background="{DynamicResource Menu}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" Opacity="0">
             <Border.Effect>
                 <DropShadowEffect BlurRadius="20" ShadowDepth="5" Direction="270" Opacity="0.35" />
             </Border.Effect>

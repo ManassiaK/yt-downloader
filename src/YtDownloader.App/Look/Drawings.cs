@@ -254,12 +254,18 @@ public sealed class Wave : FrameworkElement
     static readonly DependencyProperty ShownProperty = Register("Shown", 0.0);
     static readonly DependencyProperty TimeProperty = Register("Time", 0.0);
     /// <summary>How high the waves are, from 0 to 1.</summary>
-    static readonly DependencyProperty SwellProperty = Register("Swell", 0.0);
+    static readonly DependencyProperty SwellProperty = Register("Swell", 0.0, (o, e) => { if (e.NewValue is 0.0) ((Wave)o).Move(); });
     /// <summary>How often a second it is drawn, or 0 while it lies still.</summary>
     int _rate;
     bool _isHigh;
+    Window? _window;
 
-    public Wave() => IsVisibleChanged += (_, _) => Move();
+    public Wave()
+    {
+        IsVisibleChanged += (_, _) => Move();
+        Loaded += (_, _) => Watch(Window.GetWindow(this));
+        Unloaded += (_, _) => Watch(null);
+    }
 
     public double Value { get => (double)GetValue(ValueProperty); set => SetValue(ValueProperty, value); }
     public bool IsIndeterminate { get => (bool)GetValue(IsIndeterminateProperty); set => SetValue(IsIndeterminateProperty, value); }
@@ -270,8 +276,19 @@ public sealed class Wave : FrameworkElement
     void Follow()
     {
         Motion.Curve(this, ShownProperty, null, Math.Clamp(Value, 0, 1), IsVisible ? Follows : 0, Motion.Linear);
-        Swell();
+        Move();
     }
+
+    /// <summary>What is in a window still counts as visible while the window is minimised, which can be for a whole download.</summary>
+    void Watch(Window? window)
+    {
+        if (_window is not null) _window.StateChanged -= Window_StateChanged;
+        _window = window;
+        if (window is not null) window.StateChanged += Window_StateChanged;
+        Move();
+    }
+
+    void Window_StateChanged(object? sender, EventArgs e) => Move();
 
     /// <summary>The line lies flat near its beginning and its end.</summary>
     void Swell()
@@ -285,8 +302,9 @@ public sealed class Wave : FrameworkElement
     void Move()
     {
         Swell();
+        bool seen = IsVisible && _window is not { WindowState: WindowState.Minimized } && Motion.IsOn;
         // A wave runs for as long as a download does, and half the usual number of pictures looks no different.
-        int rate = !IsVisible || IsStill || !Motion.IsOn ? 0 : IsIndeterminate ? 60 : 30;
+        int rate = !seen ? 0 : IsIndeterminate ? (IsStill ? 0 : 60) : _isHigh || (double)GetValue(SwellProperty) > 0 ? 30 : 0;
         if (rate == _rate) return;
         _rate = rate;
         var clock = rate == 0 ? null : Motion.Clock();
@@ -354,6 +372,8 @@ public sealed class RangeTrack : FrameworkElement
 {
     /// <summary>How far a handle's middle stays from the line's ends: half the width of the sliders' thumbs.</summary>
     const double Inset = 12;
+    /// <summary>Where the line begins and ends: with the outer edge of a handle that stands there.</summary>
+    const double Edge = Inset - 2;
     const double Thickness = 16, Gap = 8, Outer = 8, Inner = 2, Mark = 2;
 
     public static readonly DependencyProperty StartProperty = Register(nameof(Start), 0.0);
@@ -412,9 +432,9 @@ public sealed class RangeTrack : FrameworkElement
             shape.Freeze();
             drawingContext.DrawGeometry(brush, null, shape);
         }
-        Piece(0, start - Gap, Rest, Outer, Inner);
+        Piece(Edge, start - Gap, Rest, Outer, Inner);
         Piece(start + Gap, end - Gap, Chosen, Inner, Inner);
-        Piece(end + Gap, ActualWidth, Rest, Inner, Outer);
+        Piece(end + Gap, ActualWidth - Edge, Rest, Inner, Outer);
         foreach (var mark in Marks ?? [])
         {
             double x = PositionOf(mark);

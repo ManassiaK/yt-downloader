@@ -27,6 +27,8 @@ public partial class MainWindow
 
     /// <summary>What the last choice in the list stands for: a file with cookies that the user exported.</summary>
     const string CookiesFile = "file";
+    /// <summary>True while the list is brought in line with the settings, which isn't a choice.</summary>
+    bool _showingSignIn;
 
     void AddSignIns()
     {
@@ -39,7 +41,17 @@ public partial class MainWindow
         void Add(string name, string tag)
         {
             var choice = new RadioButton { Content = name, Tag = tag };
-            choice.Click += SignIn_Click;
+            bool chosen = false;
+            // A screen reader can choose one without a click.
+            choice.Checked += (_, _) =>
+            {
+                if (_showingSignIn) return;
+                chosen = true;
+                ChooseSignIn(tag);
+                Dispatcher.BeginInvoke(() => chosen = false);
+            };
+            // A press on the file that is already chosen picks another. The click that chose it comes here too, and doesn't count.
+            choice.Click += (_, _) => { if (tag == CookiesFile && !chosen) ChooseSignIn(tag); };
             SignInList.Children.Add(choice);
         }
     }
@@ -47,6 +59,7 @@ public partial class MainWindow
     /// <summary>Shows the choice that is in the settings.</summary>
     void ShowSignIn()
     {
+        _showingSignIn = true;
         var choice = _settings.SignIn;
         var rows = SignInList.Children.Cast<RadioButton>().ToList();
         var file = rows[^1];
@@ -61,7 +74,7 @@ public partial class MainWindow
         {
             string name = SignIn.BrowserName(choice);
             rows.First(row => string.Equals((string)row.Tag, choice, StringComparison.OrdinalIgnoreCase)).IsChecked = true;
-            AccountButton.Content = name;
+            AccountButton.Content = $"Sign in: {name}";
             SignInHint.Text = SignIn.IsChromium(choice)
                 ? $"Windows often blocks reading {name}'s sign-in. If it doesn't work, use Firefox or a cookies file."
                 : $"Uses the YouTube account you're signed in to in {name}. No password is asked for or stored.";
@@ -70,14 +83,14 @@ public partial class MainWindow
         {
             file.IsChecked = true;
             file.Content = "Cookies file: " + Path.GetFileName(choice);
-            AccountButton.Content = "Cookies file";
+            AccountButton.Content = "Sign in: cookies file";
             SignInHint.Text = File.Exists(choice) ? "Uses the sign-in saved in that file." : "That cookies file is missing. Pick it again.";
         }
+        _showingSignIn = false;
     }
 
-    void SignIn_Click(object sender, RoutedEventArgs e)
+    void ChooseSignIn(string choice)
     {
-        var choice = (string)((RadioButton)sender).Tag;
         if (choice == CookiesFile)
         {
             var dialog = new OpenFileDialog
@@ -134,6 +147,8 @@ public partial class MainWindow
 
     void ShowTheme()
     {
+        // In high contrast the colours are the ones chosen in Windows.
+        ThemeButton.Visibility = Theme.IsContrast ? Visibility.Collapsed : Visibility.Visible;
         var other = Theme.IsDark ? "Light" : "Dark";
         Ui.SetIcon(ThemeButton, Ui.Icon(other + "Mode"));
         ThemeButton.ToolTip = $"Change to {other.ToLowerInvariant()}";
