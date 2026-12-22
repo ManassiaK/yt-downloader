@@ -31,9 +31,11 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 
 ## Install
 
-Needs Windows 10 (1809 or later) or 11, 64-bit. Download [YtDownloader-Setup.exe](https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe) and open it. It installs for your Windows account only, so it needs no administrator rights, and running a newer one updates the app. The app isn't signed, so Windows may say "Windows protected your PC": press "More info", then "Run anyway".
+Needs Windows 10 (1809 or later) or 11, 64-bit. Download [YtDownloader-Setup.exe](https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe) and open it. It installs for your Windows account only, so it needs no administrator rights. The app isn't signed, so Windows may say "Windows protected your PC": press "More info", then "Run anyway".
 
 To use it without installing, download the zip from the latest [release](../../releases/latest), unzip it and run `YtDownloader.App.exe`.
+
+When there is a new version, the app offers it. "Update now" downloads it, checks it against its checksum on GitHub, and closes and reopens the app. Unfinished downloads go on afterwards, and it won't do this while a stream is being recorded.
 
 Nothing else needs installing. On first run the app downloads its helper programs, checks each against its published checksum, and keeps them in `%LOCALAPPDATA%\YtDownloader\tools`:
 

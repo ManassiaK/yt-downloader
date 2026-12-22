@@ -10,7 +10,7 @@ using YtDownloader.Core;
 
 namespace YtDownloader.App;
 
-/// <summary>Settings and the outside world: signing in to YouTube, light or dark, and new versions of the app.</summary>
+/// <summary>What the user sets once: which account to use, and light or dark.</summary>
 public partial class MainWindow
 {
     // ---- Sign-in ----
@@ -153,29 +153,5 @@ public partial class MainWindow
         Ui.SetIcon(ThemeButton, Ui.Icon(other + "Mode"));
         ThemeButton.ToolTip = $"Change to {other.ToLowerInvariant()}";
         AutomationProperties.SetName(ThemeButton, (string)ThemeButton.ToolTip);
-    }
-
-    // ---- New versions ----
-
-    async Task CheckForUpdateAsync()
-    {
-        var current = typeof(MainWindow).Assembly.GetName().Version;
-        if (current is null || await UpdateCheck.FindAsync(Http, current) is not { } update) return;
-        UpdateButton.Content = $"Get version {update.Version}";
-        UpdateButton.Tag = update.Page;
-        UpdateButton.Visibility = Visibility.Visible;
-    }
-
-    void Update_Click(object sender, RoutedEventArgs e)
-    {
-        if (UpdateButton.Tag is not string page) return;
-        try
-        {
-            Process.Start(new ProcessStartInfo(page) { UseShellExecute = true })?.Dispose();
-        }
-        catch (Win32Exception)
-        {
-            ShowMessage($"Couldn't open a browser. The new version is at {page}", error: true);
-        }
     }
 }

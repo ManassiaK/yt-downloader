@@ -41,6 +41,7 @@ CloseApplications=no
 DisableWelcomePage=no
 DisableProgramGroupPage=yes
 DisableReadyPage=yes
+Uninstallable=not IsPortable
 UninstallDisplayName=YT Downloader
 UninstallDisplayIcon={app}\YtDownloader.App.exe
 OutputBaseFilename=YtDownloader-Setup
@@ -84,17 +85,79 @@ Name: desktop; Description: "Put a shortcut on the desktop"
 Source: "{#AppFiles}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{autoprograms}\YT Downloader"; Filename: "{app}\YtDownloader.App.exe"
-Name: "{autodesktop}\YT Downloader"; Filename: "{app}\YtDownloader.App.exe"; Tasks: desktop
+Name: "{autoprograms}\YT Downloader"; Filename: "{app}\YtDownloader.App.exe"; Check: not IsPortable
+Name: "{autodesktop}\YT Downloader"; Filename: "{app}\YtDownloader.App.exe"; Tasks: desktop; Check: not IsPortable
 
 [Run]
 Filename: "{app}\YtDownloader.App.exe"; Description: "Open YT Downloader now"; Flags: nowait postinstall skipifsilent
 
+[InstallDelete]
+; What .NET unpacks from the app when it starts, which is another folder for every version.
+Type: filesandordirs; Name: "{%TEMP}\.net\YtDownloader.App"
+
 [UninstallDelete]
-; What .NET unpacks from the app when it starts.
 Type: filesandordirs; Name: "{%TEMP}\.net\YtDownloader.App"
 
 [Code]
+{ The app updates itself by starting this wizard with /REOPEN=<itself>, and with /PORTABLE=yes when it is a copy that was
+  never installed. See AppUpdate.cs. }
+var
+  Updated: Boolean;
+
+function IsPortable: Boolean;
+begin
+  Result := ExpandConstant('{param:portable|no}') = 'yes';
+end;
+
+function AppToReopen: String;
+begin
+  Result := ExpandConstant('{param:reopen|}');
+end;
+
+function IsRunning(const App: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  if not FileExists(App) then Exit;
+  try
+    Stream := TFileStream.Create(App, fmOpenReadWrite or fmShareExclusive);
+    Stream.Free;
+  except
+    Result := True;
+  end;
+end;
+
+{ The app closes after starting this, once its downloads have stopped. }
+function InitializeSetup: Boolean;
+var
+  Waited: Integer;
+begin
+  Result := True;
+  if AppToReopen = '' then Exit;
+  while (Waited < 60000) and (CheckForMutexes('{#OpenWindows}') or IsRunning(AppToReopen)) do
+  begin
+    Sleep(200);
+    Waited := Waited + 200;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then Updated := True;
+end;
+
+{ Also comes after a failure, so that the user always gets the app back. }
+procedure DeinitializeSetup;
+var
+  How: String;
+  Code: Integer;
+begin
+  if (AppToReopen = '') or CheckForMutexes('{#OpenWindows}') then Exit;
+  if Updated then How := '--updated' else How := '--update-failed';
+  Exec(AppToReopen, How, '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 { The last page with a question says what its button does. }
 procedure CurPageChanged(CurPageID: Integer);
 begin

@@ -42,6 +42,8 @@ The installer is `installer/setup.iss`, built by `installer/build.ps1`:
 
 - It refuses to go on while a window is open, which it knows from the names in `QueueSlot`, so that no recording is cut off. Keep the two in step.
 - Its uninstaller can delete `%LOCALAPPDATA%\YtDownloader`. Test that only with a build that has `/DDataFolder=YtDownloader-test`, or this PC's own settings go.
+- The app updates itself with it (`AppUpdate`, `MainWindow.Update.cs`): `/REOPEN=` is the app to wait for, replace and open again, also after a failure, and `/PORTABLE=yes` is for a copy from the zip. Versions that are out there start the newest installer with these, so they must keep working.
+- To try an update without a release, build two versions from a copy of the project in which the address in `UpdateCheck`, the names in `QueueSlot`, `AppSettings.DataDirectory` and `AppId` are others, and serve the newer one with a small web server.
 - `AppId` and the name `YtDownloader-Setup.exe` must stay: updates and the download buttons go by them.
 
 The landing page is `docs/index.html`, in one file, and is live a minute after a push to `main`. Its colours are copies of the ones in `Look`, and its fonts are the app's, cut down to Latin letters. Pictures of the app only show Blender's open films, which may be shared.

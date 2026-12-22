@@ -5,7 +5,8 @@ namespace YtDownloader.Core;
 
 /// <summary>The choices the app remembers between runs.</summary>
 /// <param name="Theme">"light" or "dark" when that was chosen in the app, or null to follow Windows.</param>
-public sealed record AppSettings(string? Folder = null, string? SignIn = null, string? Theme = null)
+/// <param name="PutOff">The new version that "Later" was pressed for, which isn't offered again by itself.</param>
+public sealed record AppSettings(string? Folder = null, string? SignIn = null, string? Theme = null, string? PutOff = null)
 {
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

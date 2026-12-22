@@ -22,7 +22,7 @@
         <!-- Name, new version, light or dark, sign-in -->
         <DockPanel Grid.ColumnSpan="2" Margin="24,8,16,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <Button x:Name="UpdateButton" Margin="0,0,8,0" Visibility="Collapsed" local:Ui.Icon="{StaticResource IconOpenInNew}" ToolTip="Opens the download page in your browser" Click="Update_Click" />
+                <Button x:Name="UpdateButton" Content="Update" Margin="0,0,8,0" Visibility="Collapsed" local:Ui.Icon="{StaticResource IconDownload}" Click="Update_Click" />
                 <Button x:Name="ThemeButton" Style="{StaticResource IconButton}" Margin="0,0,8,0" Click="Theme_Click" />
                 <Button x:Name="AccountButton" Content="Sign in" local:Ui.Icon="{StaticResource IconAccountCircle}" ToolTip="Which YouTube account to download with" Click="Account_Click" />
             </StackPanel>
@@ -497,6 +497,40 @@
                 </DockPanel>
             </StackPanel>
         </Border>
+
+        <!-- Offers a new version of the app, in the corner above the download button -->
+        <local:Unfold x:Name="UpdateCard" Grid.RowSpan="5" Grid.ColumnSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="16,8,16,6" RenderTransformOrigin="1,1" PreviewKeyDown="UpdateCard_KeyDown">
+            <local:Unfold.Style>
+                <Style TargetType="local:Unfold">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <Trigger Property="IsOut" Value="True">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </Style.Triggers>
+                </Style>
+            </local:Unfold.Style>
+            <Grid Width="400">
+                <Border CornerRadius="28" Background="{DynamicResource Menu}" BorderBrush="{DynamicResource Edge}" BorderThickness="1">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" ShadowDepth="5" Direction="270" Opacity="0.35" />
+                    </Border.Effect>
+                </Border>
+                <!-- The words aren't in the card itself, because its shadow would blur them. -->
+                <StackPanel Margin="24,20,16,16">
+                    <TextBlock x:Name="UpdateTitle" FontSize="20" />
+                    <TextBlock x:Name="UpdateText" Foreground="{DynamicResource Quiet}" TextWrapping="Wrap" LineHeight="20" Margin="0,6,8,0" AutomationProperties.LiveSetting="Polite" />
+                    <ProgressBar x:Name="UpdateProgress" Margin="0,12,8,4" Visibility="Collapsed" AutomationProperties.Name="Downloading the new version" />
+                    <DockPanel Margin="0,14,0,0">
+                        <Button x:Name="UpdateNewsButton" Style="{StaticResource TextButton}" Content="What's new" Margin="-12,0,0,0" ToolTip="Opens the page of this version in your browser" Click="UpdateNews_Click" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="UpdateLaterButton" Style="{StaticResource TextButton}" Click="UpdateLater_Click" />
+                            <Button x:Name="UpdateNowButton" Style="{StaticResource MainButton}" Margin="8,0,0,0" Click="UpdateNow_Click" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+        </local:Unfold>
 
         <!-- Which account to use, over the window -->
         <Grid x:Name="SignInLayer" Grid.RowSpan="6" Grid.ColumnSpan="2" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="SignInLayer_KeyDown">

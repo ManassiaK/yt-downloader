@@ -113,6 +113,7 @@ public partial class MainWindow : Window
             _ = CheckForUpdateAsync();
             await PrepareToolsAsync();
             if (_client is not null) RestoreQueue();
+            ShowUpdateResult();
         };
     }
 
@@ -222,6 +223,7 @@ public partial class MainWindow : Window
             }
         }
         _cts?.Cancel();
+        _updateCts?.Cancel();
         base.OnClosing(e);
     }
 

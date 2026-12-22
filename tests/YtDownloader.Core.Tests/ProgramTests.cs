@@ -159,4 +159,87 @@ public sealed class ProgramTests : IDisposable
         Assert.Null(await Look(new Answers(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>") })));
         Assert.Null(await Look(new SilentServer()));
     }
+
+    [Theory]
+    [InlineData("YtDownloader-Setup.exe", "https://github.com/ManassiaK/yt-downloader/releases/download/v0.4.0/YtDownloader-Setup.exe", "\"sha256:ab12\"", true)]
+    // Without a checksum, from elsewhere or under another name it can't be trusted, and only the page is offered.
+    [InlineData("YtDownloader-Setup.exe", "https://github.com/ManassiaK/yt-downloader/releases/download/v0.4.0/YtDownloader-Setup.exe", "null", false)]
+    [InlineData("YtDownloader-Setup.exe", "https://github.com/someone/else/releases/download/v0.4.0/YtDownloader-Setup.exe", "\"sha256:ab12\"", false)]
+    [InlineData("YtDownloader-v0.4.0-win-x64.zip", "https://github.com/ManassiaK/yt-downloader/releases/download/v0.4.0/x.zip", "\"sha256:ab12\"", false)]
+    public void An_installer_is_only_offered_when_it_can_be_checked(string name, string url, string digest, bool offered)
+    {
+        var json = $$"""{"tag_name":"v0.4.0","html_url":"https://github.com/a/b","assets":[{"name":"{{name}}","browser_download_url":"{{url}}","digest":{{digest}}}]}""";
+        Assert.Equal(new NewVersion(new Version(0, 4, 0), "https://github.com/a/b", offered ? new PublishedFile(url, "ab12") : null),
+            UpdateCheck.Parse(json, new Version(0, 3, 0)));
+    }
+
+    [Fact]
+    public async Task A_new_version_is_downloaded_once_and_only_kept_when_it_matches_its_checksum()
+    {
+        byte[] file = [1, 2, 3];
+        int asked = 0;
+        using var http = new HttpClient(new Answers(() =>
+        {
+            asked++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(file) };
+        }));
+        var update = new NewVersion(new Version(0, 4, 0), "", new PublishedFile("https://x/y.exe", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file))));
+
+        var path = await AppUpdate.FetchAsync(http, update, folder: _dir);
+        Assert.Equal(file, File.ReadAllBytes(path));
+        // It is still there when updating had to wait, for a recording for example.
+        Assert.Equal(path, await AppUpdate.FetchAsync(http, update, folder: _dir));
+        Assert.Equal(1, asked);
+
+        // One that was changed since isn't started.
+        File.WriteAllBytes(path, [9]);
+        await AppUpdate.FetchAsync(http, update, folder: _dir);
+        Assert.Equal(file, File.ReadAllBytes(path));
+
+        File.Delete(path);
+        file = [4];
+        var error = await Assert.ThrowsAsync<ToolException>(() => AppUpdate.FetchAsync(http, update, folder: _dir));
+        Assert.Contains("press Update now", error.Message);
+        Assert.Empty(Directory.GetFiles(_dir));
+
+        AppUpdate.CleanUp(Path.Combine(_dir, "none"));
+    }
+
+    [Fact]
+    public void The_new_version_goes_where_this_one_is()
+    {
+        var app = Path.Combine(_dir, "YtDownloader.App.exe");
+        var start = AppUpdate.Start(Path.Combine(_dir, "setup.exe"), app);
+        Assert.Contains("/DIR=" + _dir, start.ArgumentList);
+        Assert.Contains("/REOPEN=" + app, start.ArgumentList);
+        // A copy from the zip isn't turned into an installed one.
+        Assert.Contains("/PORTABLE=yes", start.ArgumentList);
+
+        File.WriteAllText(Path.Combine(_dir, "unins000.exe"), "");
+        Assert.DoesNotContain("/PORTABLE=yes", AppUpdate.Start(Path.Combine(_dir, "setup.exe"), app).ArgumentList);
+    }
+
+    [Fact]
+    public void A_copy_that_the_installer_could_not_replace_is_known()
+    {
+        Assert.True(AppUpdate.CanReplace(Path.Combine(_dir, "YtDownloader.App.exe")));
+        Assert.Empty(Directory.GetFiles(_dir));
+        Assert.False(AppUpdate.CanReplace(Path.Combine(_dir, "renamed.exe")));
+        Assert.False(AppUpdate.CanReplace(Path.Combine(_dir, "gone", "YtDownloader.App.exe")));
+        Assert.False(AppUpdate.CanReplace(null));
+    }
+
+    [Fact]
+    public void Another_open_window_is_noticed()
+    {
+        var name = "ytd-test-" + Guid.NewGuid().ToString("N");
+        Assert.False(QueueSlot.AnotherIsOpen(null, name));
+        var (mine, _) = QueueSlot.Open(_dir, name);
+        Assert.False(QueueSlot.AnotherIsOpen(mine, name));
+        var (other, _) = QueueSlot.Open(_dir, name);
+        Assert.True(QueueSlot.AnotherIsOpen(mine, name));
+        other!.Dispose();
+        Assert.False(QueueSlot.AnotherIsOpen(mine, name));
+        mine!.Dispose();
+    }
 }

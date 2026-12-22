@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 namespace YtDownloader.Core;
@@ -152,69 +151,17 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
         }
         finally
         {
-            TryDelete(zip);
+            CheckedDownload.TryDelete(zip);
         }
     }
 
     /// <summary>Downloads a file and keeps it only if it matches its published checksum.</summary>
-    internal async Task DownloadCheckedAsync(string name, string url, string sumsUrl, Func<string, string?> findSum,
-        string destination, IProgress<string>? status, CancellationToken ct)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        var temp = destination + ".download";
-        try
-        {
-            var expected = findSum(await http.GetStringAsync(sumsUrl, ct).ConfigureAwait(false))
-                ?? throw new ToolException($"Couldn't verify the {name} download: its checksum list has no entry for it.");
-
-            using (var response = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
-            {
-                response.EnsureSuccessStatusCode();
-                long? total = response.Content.Headers.ContentLength;
-                var source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
-                await using (source.ConfigureAwait(false))
-                {
-                    var file = File.Create(temp);
-                    await using (file.ConfigureAwait(false))
-                    {
-                        var buffer = new byte[1 << 17];
-                        long done = 0;
-                        int read, shown = -1;
-                        using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        quiet.CancelAfter(Patience);
-                        while ((read = await source.ReadAsync(buffer, quiet.Token).ConfigureAwait(false)) > 0)
-                        {
-                            quiet.CancelAfter(Timeout.InfiniteTimeSpan); // Only waiting for the network counts, not for the disk.
-                            await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
-                            done += read;
-                            int percent = total > 0 ? (int)(done * 100 / total.Value) : 0;
-                            if (percent != shown) status?.Report($"Downloading {name} (first run only)… {percent}%");
-                            shown = percent;
-                            quiet.CancelAfter(Patience);
-                        }
-                    }
-                }
-            }
-
-            string actual;
-            var check = File.OpenRead(temp);
-            await using (check.ConfigureAwait(false))
-                actual = Convert.ToHexString(await SHA256.HashDataAsync(check, ct).ConfigureAwait(false));
-            if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
-                throw new ToolException($"The {name} download didn't match its checksum, so it was discarded. Restart this app to try again.");
-
-            File.Move(temp, destination, overwrite: true);
-        }
-        // A request that gets no answer in time is cancelled by the client itself, which is a failure and not a cancel.
-        catch (Exception ex) when (ex is HttpRequestException or HttpIOException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
-        {
-            throw new ToolException($"Couldn't download {name}. Check your internet connection and restart this app.");
-        }
-        finally
-        {
-            TryDelete(temp);
-        }
-    }
+    internal Task DownloadCheckedAsync(string name, string url, string sumsUrl, Func<string, string?> findSum,
+        string destination, IProgress<string>? status, CancellationToken ct) =>
+        CheckedDownload.FetchAsync(http, name, url,
+            async token => findSum(await http.GetStringAsync(sumsUrl, token).ConfigureAwait(false))
+                ?? throw new ToolException($"Couldn't verify the {name} download: its checksum list has no entry for it."),
+            destination, Patience, percent => status?.Report($"Downloading {name} (first run only)… {percent}%"), "restart this app", ct);
 
     string StampPath => Path.Combine(_toolsDir, "last-update-check");
 
@@ -237,12 +184,6 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
         {
             return null;
         }
-    }
-
-    static void TryDelete(string path)
-    {
-        try { File.Delete(path); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     /// <summary>Finds a file's SHA-256 in a "hash  filename" list, as yt-dlp publishes with each release.</summary>
