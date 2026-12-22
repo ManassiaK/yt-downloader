@@ -75,13 +75,16 @@ public class EngineTests
         Assert.Equal("299", compat.Video!.Id);
         Assert.Equal("AAC", compat.Audio!.AudioCodecName);
         Assert.Equal("mp4", compat.Container);
+        Assert.Equal(("1080p60", "H.264"), (compat.Label, compat.Tag));
 
         var audio = options[^2];
         Assert.True(audio.IsAudioOnly);
-        Assert.Equal("opus", audio.Container);
+        Assert.Equal(("opus", "Opus"), (audio.Container, audio.Tag));
         var mp3 = options[^1];
         Assert.True(mp3.IsAudioOnly);
-        Assert.Equal(("mp3", audio.Audio), (mp3.Container, mp3.Audio));
+        Assert.Equal(("mp3", "MP3", audio.Audio), (mp3.Container, mp3.Tag, mp3.Audio));
+        // A tag on every row would set none of them apart.
+        Assert.All(options.Where(o => !o.IsAudioOnly && !o.IsCompatible), o => Assert.Null(o.Tag));
 
         var heights = options.Where(o => !o.IsAudioOnly).Select(o => o.Video!.Height!.Value).ToList();
         Assert.Equal(heights.OrderByDescending(h => h), heights);

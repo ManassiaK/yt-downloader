@@ -25,10 +25,12 @@ public sealed class QualityRow(QualityOption option) : Observable
     string _size = "";
     public QualityOption Option { get; } = option;
     public string Label => Option.Label;
+    public string? Tag => Option.Tag;
+    public bool IsAudioOnly => Option.IsAudioOnly;
     /// <summary>The rest of what there is to say: a size that is already in the label isn't said again.</summary>
     public string Detail => Option.Detail.Split(" · ", 2) is [var size, var streams] && Label.StartsWith(size, StringComparison.Ordinal) ? streams : Option.Detail;
     /// <summary>What a screen reader says.</summary>
-    public string Name => $"{Label}, {Detail}";
+    public string Name => Tag is null ? $"{Label}, {Detail}" : $"{Label}, {Tag}, {Detail}";
     public string Size { get => _size; set => Set(ref _size, value); }
 }
 

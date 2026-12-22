@@ -214,10 +214,25 @@
                                         <local:Icon Data="{StaticResource IconCheck}" Margin="0,0,12,0" />
                                     </local:Reveal>
                                     <TextBlock DockPanel.Dock="Right" Text="{Binding Size}" Typography.NumeralAlignment="Tabular" VerticalAlignment="Center" Margin="12,0,0,0" />
-                                    <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-                                        <Run Text="{Binding Label, Mode=OneTime}" FontWeight="Medium" /><Run Text="   " /><Run Text="{Binding Detail, Mode=OneTime}" FontSize="13" />
-                                    </TextBlock>
+                                    <local:Icon x:Name="Note" Data="{StaticResource IconMusicNote}" Size="18" Margin="-3,0,7,0" Visibility="Collapsed" />
+                                    <TextBlock Text="{Binding Label, Mode=OneTime}" FontWeight="Medium" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                    <!-- Only on the rows that are there for their format, so that they stand out a little. -->
+                                    <Border x:Name="Tag" BorderBrush="{DynamicResource SoftOutline}" BorderThickness="1" CornerRadius="6" Padding="6,1,6,2" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding Tag, Mode=OneTime}" FontSize="12" FontWeight="Medium" />
+                                    </Border>
+                                    <TextBlock Text="{Binding Detail, Mode=OneTime}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 </DockPanel>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsAudioOnly}" Value="True">
+                                        <Setter TargetName="Note" Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Tag}" Value="{x:Null}">
+                                        <Setter TargetName="Tag" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                        <Setter TargetName="Tag" Property="BorderBrush" Value="{DynamicResource Outline}" />
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>

@@ -11,6 +11,8 @@ public sealed record QualityOption(string Label, string Detail, StreamFormat? Vi
     public bool IsAudioOnly => Video is null;
     /// <summary>The one kind of file whose sound isn't kept as YouTube sends it, which has no MP3.</summary>
     public bool IsMp3 => Container == "mp3";
+    /// <summary>The format, for the rows that are there because of it: the one that plays everywhere and the ones with only sound.</summary>
+    public string? Tag => IsMp3 ? "MP3" : IsAudioOnly ? Audio!.AudioCodecName : IsCompatible ? Video!.VideoCodecName : null;
 
     /// <summary>Estimated size of the given number of seconds, from the streams' bitrates.</summary>
     public long EstimateBytes(double seconds)
@@ -66,15 +68,15 @@ public static class QualityCatalog
             .FirstOrDefault();
         if (h264 is not null && aac is not null)
         {
-            var compat = Make($"{Res(h264)}, plays everywhere", h264, aac, true);
+            var compat = Make(Res(h264), h264, aac, true) with { Detail = "Plays everywhere" };
             int at = options.FindIndex(o => o.Video!.Lines < h264.Lines);
             options.Insert(at < 0 ? options.Count : at, compat);
         }
 
         if (bestAudio is not null)
         {
-            options.Add(new QualityOption("Audio only", bestAudio.AudioCodecName, null, bestAudio, bestAudio.AudioCodecName == "Opus" ? "opus" : "m4a", false));
-            options.Add(new QualityOption("Audio only, MP3", "Plays everywhere, re-encoded", null, bestAudio, "mp3", false));
+            options.Add(new QualityOption("Audio only", "Original sound", null, bestAudio, bestAudio.AudioCodecName == "Opus" ? "opus" : "m4a", false));
+            options.Add(new QualityOption("Audio only", "Plays everywhere, re-encoded", null, bestAudio, "mp3", false));
         }
 
         return options;

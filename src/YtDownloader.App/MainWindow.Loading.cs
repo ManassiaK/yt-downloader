@@ -306,7 +306,8 @@ public partial class MainWindow
             }
             DownloadButton.Content = _sections.Count switch
             {
-                0 => _video is null || IsWholeVideo ? "Download video" : "Download section",
+                0 when _video is not null && !IsWholeVideo => "Download section",
+                0 => QualityList.SelectedItem is QualityRow { IsAudioOnly: true } ? "Download audio" : "Download video",
                 1 => "Download 1 section",
                 var n => $"Download {n} sections",
             };
@@ -330,7 +331,7 @@ public partial class MainWindow
             : [IsWholeVideo ? null : new TimeRange(StartSlider.Value, EndSlider.Value)];
         var mode = ExactRadio.IsChecked == true ? CutMode.Exact : CutMode.Lossless;
         var subtitles = (SubtitleBox.SelectedItem as ComboBoxItem)?.Tag as SubtitleTrack;
-        string qualityText = quality.Option.Label == "Best available" ? quality.Option.Detail : quality.Option.Label;
+        string qualityText = quality.Label == "Best available" ? quality.Option.Detail : quality.Tag is null ? quality.Label : $"{quality.Label}, {quality.Tag}";
         Enqueue(ranges.Select(range => new QueueItem
         {
             Job = new SavedDownload(_video.Title, $"{RangeText(range)} · {qualityText}", _folder, _video.Url,
