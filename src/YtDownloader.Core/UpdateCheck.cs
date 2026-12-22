@@ -4,7 +4,7 @@ namespace YtDownloader.Core;
 
 public sealed record NewVersion(Version Version, string Page);
 
-/// <summary>Looks for a newer release on GitHub. Finds nothing while the repository is private.</summary>
+/// <summary>Looks for a newer release on GitHub. An answer that can't be used counts as none.</summary>
 public static class UpdateCheck
 {
     const string Repository = "ManassiaK/yt-downloader";

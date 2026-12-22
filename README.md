@@ -1,5 +1,12 @@
 # YT Downloader
 
+**[Download for Windows](https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe)** or see [what it does](https://manassiak.github.io/yt-downloader/) first.
+
+<picture>
+  <source srcset="docs/pictures/video-dark.webp" media="(prefers-color-scheme: dark)">
+  <img src="docs/pictures/video-light.webp" width="480" alt="The app with a film loaded and a part of it chosen">
+</picture>
+
 A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist or channel and records streams that are live or saves a part that already aired. The sound can also be saved alone, as it is or as an MP3. Subtitles can be saved alongside, and unfinished downloads continue the next time the app opens.
 
 - Streams are fetched over many connections at once, and of a section only the part of the video that holds it. That also goes for a live stream that has just ended, which YouTube serves in thousands of small fragments for some hours.
@@ -18,11 +25,15 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 - `src/YtDownloader.Core` - the engine: reads a link, lists streams, builds and runs downloads. No window code.
 - `src/YtDownloader.App` - the WPF window. Its colours, icons, controls and light or dark are in `Look`.
 - `tests/YtDownloader.Core.Tests` - engine tests. They use stand-ins for YouTube and the helper programs, and never go online. The ones that cut a real video need ffmpeg and are skipped without it.
+- `installer` - the installation wizard, made with [Inno Setup](https://jrsoftware.org/isinfo.php).
+- `docs` - the landing page, which GitHub Pages serves.
 - `tools/` - yt-dlp.exe for local development. Not committed.
 
 ## Install
 
-Download the zip from the latest [release](../../releases), unzip it and run `YtDownloader.App.exe`.
+Needs Windows 10 (1809 or later) or 11, 64-bit. Download [YtDownloader-Setup.exe](https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe) and open it. It installs for your Windows account only, so it needs no administrator rights, and running a newer one updates the app. The app isn't signed, so Windows may say "Windows protected your PC": press "More info", then "Run anyway".
+
+To use it without installing, download the zip from the latest [release](../../releases/latest), unzip it and run `YtDownloader.App.exe`.
 
 Nothing else needs installing. On first run the app downloads its helper programs, checks each against its published checksum, and keeps them in `%LOCALAPPDATA%\YtDownloader\tools`:
 
@@ -40,9 +51,15 @@ dotnet test YtDownloader.slnx
 dotnet run --project src/YtDownloader.App
 ```
 
+The installer also needs Inno Setup 6. This leaves it and the zip in `artifacts`:
+
+```powershell
+./installer/build.ps1 -Version 0.9.0
+```
+
 ## Release
 
-Push a tag such as `v0.1.0`. The release workflow runs the tests, builds a single self-contained exe and attaches it to a GitHub Release.
+Push a tag such as `v0.1.0`. The release workflow runs the tests, builds a single self-contained exe, installs and uninstalls it once, and attaches the installer and a zip to a GitHub Release. Started by hand under Actions, it does all of that without making a release.
 
 ## Look
 
@@ -50,3 +67,4 @@ The window follows the rules Google publishes for its own apps, [Material 3](htt
 
 - Font: [Google Sans](https://fonts.google.com/specimen/Google+Sans), under the SIL Open Font License. The licence is in `src/YtDownloader.App/Fonts/OFL.txt`, and inside the app beside the font.
 - Icons: [Material Symbols](https://fonts.google.com/icons), under the Apache License 2.0.
+- Films in the pictures: [Big Buck Bunny](https://peach.blender.org/) and other open movies, © Blender Foundation, under Creative Commons Attribution.

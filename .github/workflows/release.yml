@@ -1,9 +1,11 @@
 name: Release
 
-# Push a tag like v0.1.0 to build the app and attach it to a GitHub Release.
+# Push a tag like v0.1.0 to build the app and its installer and attach them to a GitHub Release.
+# Started by hand, it does the same without making a release, to see whether one would work.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,22 +13,32 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - run: dotnet test YtDownloader.slnx -c Release
-      - name: Publish a single self-contained exe
+      - name: Build the app and its installer
+        shell: pwsh
+        run: ./installer/build.ps1 -Version $env:VERSION.TrimStart('v')
+      - name: Install and uninstall it once
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
-          dotnet publish src/YtDownloader.App -c Release -r win-x64 --self-contained true `
-            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:DebugType=none -p:Version=$version -o publish
-          Compress-Archive -Path publish/* -DestinationPath "YtDownloader-${{ github.ref_name }}-win-x64.zip"
+          $app = "$env:LOCALAPPDATA\Programs\YT Downloader"
+          $setup = Start-Process artifacts\YtDownloader-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)" }
+          $version = (Get-Item "$app\YtDownloader.App.exe").VersionInfo.ProductVersion
+          if (-not $version.StartsWith($env:VERSION.TrimStart('v'))) { throw "Version $version was installed" }
+          Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
+          foreach ($i in 1..20) { if (Test-Path "$app\YtDownloader.App.exe") { Start-Sleep 1 } }
+          if (Test-Path "$app\YtDownloader.App.exe") { throw 'The app is still there after uninstalling' }
+      # The landing page links to YtDownloader-Setup.exe of the latest release, so that name has to stay.
       - name: Create the release
+        if: github.ref_type == 'tag'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "YtDownloader-${{ github.ref_name }}-win-x64.zip" --title "${{ github.ref_name }}" --generate-notes
+        run: gh release create $env:VERSION (Get-ChildItem artifacts -File) --title $env:VERSION --generate-notes

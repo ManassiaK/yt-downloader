@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YT Downloader: save the whole video, or just a part</title>
+<meta name="description" content="A free Windows app that saves YouTube videos, playlists and live streams, whole or only the part you choose, in the best quality YouTube has.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f0f4f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#131314" media="(prefers-color-scheme: dark)">
+<meta property="og:title" content="YT Downloader">
+<meta property="og:description" content="Download the whole video, or just the part you want. Free, for Windows.">
+<meta property="og:image" content="https://manassiak.github.io/yt-downloader/pictures/social.png">
+<meta property="og:url" content="https://manassiak.github.io/yt-downloader/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://manassiak.github.io/yt-downloader/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/GoogleSans-Medium.woff" as="font" type="font/woff" crossorigin>
+<style>
+/* Google Sans, cut down to the letters used here. Its licence is in fonts/OFL.txt. */
+@font-face { font-family: "Google Sans"; src: url(fonts/GoogleSans-Regular.woff) format("woff"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Google Sans"; src: url(fonts/GoogleSans-Medium.woff) format("woff"); font-weight: 500; font-display: swap; }
+
+/* The app's own colours, from Look/Light.xaml and Look/Dark.xaml. */
+:root {
+  --page: #f0f4f9; --card: #fff; --field: #e9eef6; --text: #1f1f1f; --quiet: #444746; --line: #c4c7c5;
+  --primary: #0b57d0; --on-primary: #fff; --tone: #c2e7ff; --on-tone: #001d35; --soft: #d3e3fd; --on-soft: #0842a0;
+  --slow: cubic-bezier(.05, .7, .1, 1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #131314; --card: #1e1f20; --field: #282a2c; --text: #e3e3e3; --quiet: #c4c7c5; --line: #444746;
+    --primary: #a8c7fa; --on-primary: #062e6f; --tone: #004a77; --on-tone: #c2e7ff; --soft: #0842a0; --on-soft: #d3e3fd;
+  }
+}
+
+* { box-sizing: border-box; margin: 0; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { background: var(--page); color: var(--text); font: 400 1.125rem/1.6 "Google Sans", "Segoe UI", system-ui, sans-serif; overflow-x: hidden; }
+h1, h2, h3 { font-weight: 500; line-height: 1.12; letter-spacing: -.015em; text-wrap: balance; }
+h2 { font-size: clamp(2rem, 4.4vw, 3.25rem); }
+p { max-width: 36em; text-wrap: pretty; }
+a { color: var(--primary); text-underline-offset: .2em; }
+img { display: block; max-width: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; border-radius: 8px; }
+.wide { width: min(100% - 2.5rem, 76rem); margin-inline: auto; }
+.quiet { color: var(--quiet); }
+.whole { white-space: nowrap; }
+
+header { display: flex; align-items: center; gap: .75rem; padding-block: 1.25rem; }
+header img { width: 40px; }
+header span { font-weight: 500; font-size: 1.25rem; }
+header a { margin-left: auto; }
+header span, header a { white-space: nowrap; }
+
+.button {
+  display: inline-flex; align-items: center; gap: .75rem; min-height: 4rem; padding: .5rem 2rem .5rem 1.5rem; border-radius: 2rem;
+  background: var(--primary); color: var(--on-primary); font-weight: 500; font-size: 1.25rem; text-decoration: none; position: relative; overflow: hidden;
+  transition: border-radius .35s var(--slow);
+}
+.button::after { content: ""; position: absolute; inset: 0; background: currentColor; opacity: 0; transition: opacity .15s; }
+.button:hover::after { opacity: .08; }
+.button:active { border-radius: 1rem; }
+.button:active::after { opacity: .12; }
+.button:focus-visible { border-radius: 2rem; }
+.button svg { width: 28px; fill: currentColor; flex: none; }
+
+/* ---- The opening: a film that a part can be taken from ---- */
+.opening { padding-block: clamp(1.5rem, 5vw, 4rem) 0; }
+.opening h1 { font-size: clamp(2.6rem, 7.6vw, 6rem); line-height: 1.02; letter-spacing: -.03em; }
+.opening h1 span { display: block; }
+.opening h1 .part { color: var(--primary); }
+.start { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem 3rem; align-items: center; margin-top: clamp(1.25rem, 3vw, 2.25rem); }
+.start small { display: block; margin-top: .6rem; font-size: 1rem; color: var(--quiet); }
+
+.cut { margin-top: clamp(3rem, 6vw, 4.5rem); --a: 0%; --b: 100%; }
+.film { position: relative; height: clamp(6rem, 13vw, 10.5rem); }
+.frames { display: grid; grid-template-columns: repeat(12, 1fr); height: 100%; border-radius: 1.75rem; overflow: hidden; background: var(--field); }
+.frames i { background: url(pictures/film.webp) 0 0 / auto 400%; }
+.shade { position: absolute; inset: 0; background: var(--page); opacity: .78; }
+.shade.before { right: calc(100% - var(--a)); border-radius: 1.75rem 0 0 1.75rem; }
+.shade.after { left: var(--b); border-radius: 0 1.75rem 1.75rem 0; }
+.taken { position: absolute; inset: 0 calc(100% - var(--b)) 0 var(--a); pointer-events: none; }
+.taken::before, .taken::after { content: ""; position: absolute; top: -.75rem; bottom: -.75rem; width: 6px; border-radius: 3px; background: var(--primary); box-shadow: 0 0 0 6px var(--page); transition: width .2s var(--slow); }
+.taken::before { left: -3px; }
+.taken::after { right: -3px; }
+.film input { position: absolute; top: -.75rem; left: -22px; width: calc(100% + 44px); height: calc(100% + 1.5rem); margin: 0; appearance: none; -webkit-appearance: none; background: none; pointer-events: none; }
+.film input::-webkit-slider-thumb { -webkit-appearance: none; width: 44px; height: clamp(7.5rem, calc(13vw + 1.5rem), 12rem); background: none; border: 0; pointer-events: auto; cursor: ew-resize; }
+.film input::-moz-range-thumb { width: 44px; height: clamp(7.5rem, calc(13vw + 1.5rem), 12rem); background: none; border: 0; border-radius: 0; pointer-events: auto; cursor: ew-resize; }
+.film input:focus-visible { outline: none; }
+.film:has(#from:focus-visible) .taken::before, .film:has(#to:focus-visible) .taken::after { width: 10px; outline: 3px solid var(--text); outline-offset: 2px; }
+.said { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.5rem; margin-top: 1.75rem; font-size: 1.125rem; }
+.said output { font-weight: 500; font-size: clamp(1.35rem, 2.6vw, 1.75rem); font-variant-numeric: tabular-nums; }
+.said .credit { margin-left: auto; font-size: .9rem; color: var(--quiet); }
+.said .credit a { color: inherit; }
+
+/* ---- What it does ---- */
+section { padding-block: clamp(4rem, 9vw, 7.5rem) 0; }
+.show { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(2rem, 6vw, 5.5rem); align-items: center; }
+.show.flip { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+.show.flip .words { order: 2; }
+.words > * + * { margin-top: 1.25rem; }
+.app { border-radius: 1.75rem; background: var(--page); border: 1px solid var(--line); overflow: hidden; }
+.app img { width: 100%; }
+.app.tight { padding: clamp(.75rem, 2vw, 1.5rem); }
+
+ol.steps { list-style: none; padding: 0; counter-reset: step; }
+ol.steps li { counter-increment: step; position: relative; padding-left: 4rem; min-height: 2.75rem; }
+ol.steps li + li { margin-top: 1.75rem; }
+ol.steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 2.75rem; height: 2.75rem; display: grid; place-items: center; font-weight: 500; background: var(--soft); color: var(--on-soft); clip-path: var(--cookie); }
+ol.steps h3 { font-size: 1.375rem; line-height: 1.25; padding-block: .5rem .35rem; }
+
+dl.more { margin-top: 2.5rem; display: grid; gap: 2px; border-radius: 1.75rem; overflow: hidden; }
+dl.more div { background: var(--card); border-radius: 4px; padding: 1.25rem clamp(1.25rem, 3vw, 2rem); display: grid; grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); gap: .25rem 2rem; }
+dl.more dt { font-weight: 500; }
+dl.more dd { margin: 0; color: var(--quiet); }
+
+.install { margin-top: clamp(4rem, 9vw, 7.5rem); background: var(--tone); color: var(--on-tone); border-radius: clamp(1.75rem, 4vw, 3rem); padding: clamp(2rem, 6vw, 4.5rem); }
+.install .show { align-items: start; }
+.install ol.steps li::before { background: var(--on-tone); color: var(--tone); }
+.install .button { margin-top: 2rem; }
+.install small { display: block; margin-top: .75rem; font-size: 1rem; }
+
+.ask { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 2rem clamp(2rem, 6vw, 5.5rem); }
+.ask details { border-top: 1px solid var(--line); }
+.ask details:last-child { border-bottom: 1px solid var(--line); }
+.ask summary { cursor: pointer; font-weight: 500; font-size: 1.25rem; padding-block: 1.1rem; list-style: none; display: flex; gap: 1rem; justify-content: space-between; }
+.ask summary::-webkit-details-marker { display: none; }
+.ask summary::after { content: ""; flex: none; width: .6rem; height: .6rem; margin: .5rem .35rem 0; border: solid var(--quiet); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .3s var(--slow); }
+.ask details[open] summary::after { transform: translateY(.3rem) rotate(225deg); }
+.ask details p { padding-bottom: 1.35rem; color: var(--quiet); }
+
+footer { margin-top: clamp(4rem, 9vw, 7.5rem); padding-block: 2rem 3rem; border-top: 1px solid var(--line); font-size: 1rem; color: var(--quiet); }
+footer p + p { margin-top: .5rem; }
+footer p { max-width: 60em; }
+
+@media (max-width: 52rem) {
+  .start, .show, .show.flip, .ask { grid-template-columns: minmax(0, 1fr); }
+  .show.flip .words { order: 0; }
+  .frames { grid-template-columns: repeat(6, 1fr); }
+  .frames i:nth-child(even) { display: none; }
+  .said .credit { margin-left: 0; width: 100%; }
+  dl.more div { grid-template-columns: minmax(0, 1fr); }
+  .button { justify-content: center; width: 100%; max-width: 26rem; }
+}
+@media (max-width: 30rem) {
+  header span, .button { font-size: 1.125rem; }
+  .button { padding-inline: 1.25rem 1.5rem; }
+  .install { width: calc(100% - 1rem); padding: 2rem 1.25rem; }
+  ol.steps li { padding-left: 3.5rem; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+
+<header class="wide">
+  <img src="icon.svg" alt="" width="40" height="40">
+  <span>YT Downloader</span>
+  <a href="https://github.com/ManassiaK/yt-downloader">Code on GitHub</a>
+</header>
+
+<main>
+<div class="opening wide">
+  <h1><span>Download the whole video.</span> <span class="part">Or just this part.</span></h1>
+  <div class="start">
+    <p>YT Downloader saves YouTube videos, playlists and live streams on your Windows PC, in the best quality YouTube has. It is free, without ads and without an account.</p>
+    <div>
+      <a class="button" href="https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe">
+        <svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M465-339.5q-7-2.5-13-8.5L308-492q-12-12-11.5-28t11.5-28q12-12 28.5-12.5T365-549l75 75v-286q0-17 11.5-28.5T480-800q17 0 28.5 11.5T520-760v286l75-75q12-12 28.5-11.5T652-548q11 12 11.5 28T652-492L508-348q-6 6-13 8.5t-15 2.5q-8 0-15-2.5ZM240-160q-33 0-56.5-23.5T160-240v-80q0-17 11.5-28.5T200-360q17 0 28.5 11.5T240-320v80h480v-80q0-17 11.5-28.5T760-360q17 0 28.5 11.5T800-320v80q0 33-23.5 56.5T720-160H240Z"/></svg>Download for Windows</a>
+      <small class="about">For Windows 10 or 11, 64-bit</small>
+    </div>
+  </div>
+
+  <div class="cut" id="cut">
+    <div class="film">
+      <div class="frames" id="frames" role="img" aria-label="Twelve pictures from the film Big Buck Bunny, from its beginning to its end"></div>
+      <div class="shade before"></div><div class="shade after"></div>
+      <div class="taken"></div>
+      <input type="range" id="from" min="0" max="635" step="1" value="0" aria-label="Where the part starts">
+      <input type="range" id="to" min="0" max="635" step="1" value="635" aria-label="Where the part ends">
+    </div>
+    <div class="said">
+      <output id="range" for="from to">0:00 to 10:35</output>
+      <span class="quiet" id="size">The whole film in 4K is about 711 MB.</span>
+      <span class="credit">Film: <a href="https://peach.blender.org/">Big Buck Bunny</a> © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a></span>
+    </div>
+  </div>
+</div>
+
+<section class="wide show">
+  <div class="words">
+    <h2>Paste a link, choose, download</h2>
+    <ol class="steps">
+      <li><h3>Paste a link</h3><p class="quiet">A video, a playlist, a channel or a live stream. The app shows what is behind it.</p></li>
+      <li><h3>Choose what you want</h3><p class="quiet">All of it, or one or more parts. Then the quality, or only the sound, also as an MP3.</p></li>
+      <li><h3>Download</h3><p class="quiet">Of a part, only that part is fetched. The picture stays exactly as YouTube has it, because nothing is <span class="whole">re-encoded</span> unless you ask for a cut that is exact to the frame.</p></li>
+    </ol>
+  </div>
+  <picture class="app">
+    <source srcset="pictures/video-dark.webp" media="(prefers-color-scheme: dark)">
+    <img src="pictures/video-light.webp" width="1209" height="1566" alt="The app with a film loaded: a part from 2:34 to 4:22 is chosen, with a picture of its start and end, and a list of qualities up to 2160p with their sizes.">
+  </picture>
+</section>
+
+<section class="wide show flip">
+  <div class="words">
+    <h2>Five at a time</h2>
+    <p>Up to five videos download side by side. These five films, 709&nbsp;MB at 1080p, took 14&nbsp;seconds together on a connection of about 100&nbsp;MB a second.</p>
+    <p class="quiet">Pause whenever you like, or close the app. What isn’t finished goes on from where it stopped the next time you open it.</p>
+  </div>
+  <picture class="app tight">
+    <source srcset="pictures/queue-dark.webp" media="(prefers-color-scheme: dark)">
+    <img src="pictures/queue-light.webp" width="1161" height="717" loading="lazy" alt="The queue with five films downloading at once, each with its own progress and speed.">
+  </picture>
+</section>
+
+<section class="wide show">
+  <div class="words">
+    <h2>A playlist, or your pick of it</h2>
+    <p>Tick the videos you want from a playlist or a channel. Give any of them a start and an end to take only that part.</p>
+    <p class="quiet">Long lists are looked up at a calm pace, so that YouTube doesn’t block you halfway. If something does go wrong, the queue pauses and tells you what to do.</p>
+  </div>
+  <picture class="app">
+    <source srcset="pictures/list-dark.webp" media="(prefers-color-scheme: dark)">
+    <img src="pictures/list-light.webp" width="1209" height="1566" loading="lazy" alt="A playlist of ten films. Three are ticked, and one of them has a start and an end filled in.">
+  </picture>
+</section>
+
+<section class="wide">
+  <h2>It also does this</h2>
+  <dl class="more">
+    <div><dt>Live streams</dt><dd>Record from now on, or from the beginning while it is still running. Or save a part that already aired.</dd></div>
+    <div><dt>Subtitles</dt><dd>Saved as a file beside the video, also for a part of it.</dd></div>
+    <div><dt>Tidy files</dt><dd>Every file carries its title, channel, date, link, chapters and cover picture.</dd></div>
+    <div><dt>Videos that need a sign-in</dt><dd>The app can use the browser in which you are signed in to YouTube. It never asks for a password.</dd></div>
+    <div><dt>Light and dark</dt><dd>It looks the way Windows does, or the other way round if you prefer.</dd></div>
+  </dl>
+</section>
+
+<div class="install wide" id="install">
+  <div class="show">
+    <div class="words">
+      <h2>Installed in a minute</h2>
+      <p>No administrator rights needed. When there is a new version, the app tells you, and installing it keeps your settings.</p>
+      <a class="button" href="https://github.com/ManassiaK/yt-downloader/releases/latest/download/YtDownloader-Setup.exe">
+        <svg viewBox="0 -960 960 960" aria-hidden="true"><path d="M465-339.5q-7-2.5-13-8.5L308-492q-12-12-11.5-28t11.5-28q12-12 28.5-12.5T365-549l75 75v-286q0-17 11.5-28.5T480-800q17 0 28.5 11.5T520-760v286l75-75q12-12 28.5-11.5T652-548q11 12 11.5 28T652-492L508-348q-6 6-13 8.5t-15 2.5q-8 0-15-2.5ZM240-160q-33 0-56.5-23.5T160-240v-80q0-17 11.5-28.5T200-360q17 0 28.5 11.5T240-320v80h480v-80q0-17 11.5-28.5T760-360q17 0 28.5 11.5T800-320v80q0 33-23.5 56.5T720-160H240Z"/></svg>Download for Windows</a>
+      <small class="about">For Windows 10 or 11, 64-bit</small>
+    </div>
+    <ol class="steps">
+      <li><h3>Open the file you downloaded</h3><p>It is called YtDownloader-Setup.exe.</p></li>
+      <li><h3>If Windows warns you</h3><p>It says “Windows protected your PC” because the app isn’t signed with a paid certificate. Press “More info”, then “Run anyway”.</p></li>
+      <li><h3>Follow the wizard</h3><p>The first time the app opens, it downloads the helper programs it needs. That can take a minute or two.</p></li>
+    </ol>
+  </div>
+</div>
+
+<section class="wide ask">
+  <h2>Good to know</h2>
+  <div>
+    <details open><summary>What may I download?</summary><p>Your own videos, films that are free to share, such as the ones pictured here, and anything you have permission for. YouTube’s terms don’t allow downloading in general, and what you save is your responsibility.</p></details>
+    <details><summary>What does it cost?</summary><p>Nothing. There is no paid version, no ads and no account, and the app doesn’t collect anything about you.</p></details>
+    <details><summary>What does it put on my PC?</summary><p>The app itself, and in its own folder the helper programs it needs: yt-dlp, and also ffmpeg and Deno if you don’t have them yet. Each is checked against the checksum its makers publish. Windows can uninstall the app like any other, and it asks whether to remove these too.</p></details>
+    <details><summary>Where do my videos go?</summary><p>Into the folder “YT Downloader” in your Videos, unless you choose another one. Uninstalling never touches them.</p></details>
+    <details><summary>Can I use it without installing?</summary><p>Yes. The <a href="https://github.com/ManassiaK/yt-downloader/releases/latest">latest release</a> also has a zip with only the app in it.</p></details>
+    <details><summary>Something doesn’t work. Where do I say so?</summary><p>On GitHub, under <a href="https://github.com/ManassiaK/yt-downloader/issues">Issues</a>. Say which version you have and what the app told you.</p></details>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wide">
+    <p>YT Downloader has nothing to do with YouTube or Google, and isn’t endorsed by them.</p>
+    <p>It is a window on top of <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and <a href="https://ffmpeg.org/">ffmpeg</a>. Font: Google Sans, under the <a href="fonts/OFL.txt">SIL Open Font License</a>. Icons: Material Symbols, under the Apache License 2.0. The films in the pictures are by the <a href="https://studio.blender.org/films/">Blender Foundation</a>, under Creative Commons Attribution.</p>
+  </div>
+</footer>
+
+<script>
+// ---- The film: twelve pictures out of the 64 in film.webp, and a part that can be dragged out ----
+const LENGTH = 635, SHORTEST = 10, MB_A_SECOND = 1.12; // Big Buck Bunny in 2160p60, as the app says
+const cut = document.getElementById('cut'), from = document.getElementById('from'), to = document.getElementById('to');
+const frames = document.getElementById('frames');
+for (let i = 0; i < 12; i++) {
+  const n = Math.round((i + .5) / 12 * 63), one = document.createElement('i');
+  one.dataset.column = n % 16; one.dataset.row = n >> 4;
+  frames.append(one);
+}
+// A picture fills its place whatever shape that has: its height, or its width where that is larger.
+function fit() {
+  for (const one of frames.children) {
+    const w = one.clientWidth, h = one.clientHeight;
+    if (!w) continue;
+    const high = Math.max(h, w * 9 / 16), wide = high * 16 / 9;
+    one.style.backgroundSize = `${wide * 16}px ${high * 4}px`;
+    one.style.backgroundPosition = `${-one.dataset.column * wide - (wide - w) / 2}px ${-one.dataset.row * high - (high - h) / 2}px`;
+  }
+}
+new ResizeObserver(fit).observe(frames);
+
+const clock = s => `${Math.floor(s / 60)}:${String(Math.round(s) % 60).padStart(2, '0')}`;
+function show() {
+  const a = +from.value, b = +to.value, all = b - a >= LENGTH;
+  cut.style.setProperty('--a', `${a / LENGTH * 100}%`);
+  cut.style.setProperty('--b', `${b / LENGTH * 100}%`);
+  document.getElementById('range').value = `${clock(a)} to ${clock(b)}`;
+  document.getElementById('size').textContent = all
+    ? `The whole film in 4K is about ${Math.round(LENGTH * MB_A_SECOND)} MB.`
+    : `In 4K that is about ${Math.round((b - a) * MB_A_SECOND)} MB instead of ${Math.round(LENGTH * MB_A_SECOND)}. Drag the ends to change it.`;
+  from.setAttribute('aria-valuetext', clock(a)); to.setAttribute('aria-valuetext', clock(b));
+  // Where both ends are far to the right, the one that can still move lies on top.
+  from.style.zIndex = a > LENGTH / 2 ? 2 : 1; to.style.zIndex = a > LENGTH / 2 ? 1 : 2;
+}
+from.oninput = () => { from.value = Math.min(from.value, to.value - SHORTEST); touched = true; show(); };
+to.oninput = () => { to.value = Math.max(to.value, +from.value + SHORTEST); touched = true; show(); };
+
+// It opens with the whole film, and then takes the part that the headline is about.
+let touched = false;
+const PART = [154, 262];
+function take(done) {
+  if (touched) return;
+  from.value = PART[0] * done; to.value = LENGTH - (LENGTH - PART[1]) * done; show();
+}
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) take(1);
+else {
+  show();
+  let start;
+  const step = now => { start ??= now; const t = Math.min(1, Math.max(0, (now - start - 600) / 1100)); take(1 - (1 - t) ** 4); if (t < 1 && !touched) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+// ---- The numbers in little shapes have the shape of the app's icon ----
+document.documentElement.style.setProperty('--cookie', 'polygon(50.0% 0.0%,55.2% 0.9%,59.9% 3.5%,64.2% 6.6%,68.8% 7.9%,74.2% 8.2%,79.3% 9.8%,83.4% 12.9%,86.4% 17.3%,87.7% 22.6%,89.5% 27.2%,92.6% 31.0%,96.5% 34.9%,98.9% 39.6%,99.5% 44.8%,98.2% 50.0%,95.8% 54.8%,94.7% 59.5%,95.2% 64.7%,95.1% 70.1%,93.3% 75.0%,90.0% 79.1%,85.3% 81.8%,80.6% 84.0%,77.1% 87.3%,74.2% 91.8%,70.2% 95.4%,65.4% 97.5%,60.2% 97.8%,54.9% 96.4%,50.0% 95.6%,45.1% 96.4%,39.8% 97.8%,34.6% 97.5%,29.8% 95.4%,25.8% 91.8%,22.9% 87.3%,19.4% 84.0%,14.7% 81.8%,10.0% 79.1%,6.7% 75.0%,4.9% 70.1%,4.8% 64.7%,5.3% 59.5%,4.2% 54.8%,1.8% 50.0%,0.5% 44.8%,1.1% 39.6%,3.5% 34.9%,7.4% 31.0%,10.5% 27.2%,12.3% 22.6%,13.6% 17.3%,16.6% 12.9%,20.7% 9.8%,25.8% 8.2%,31.2% 7.9%,35.8% 6.6%,40.1% 3.5%,44.8% 0.9%)');
+
+// ---- Which version the button downloads. Without an answer the page is fine as it is. ----
+const notes = document.querySelectorAll('.about');
+if (!/Windows/.test(navigator.userAgent)) for (const note of notes) note.textContent = 'This is an app for Windows 10 or 11. Open this page on your PC to install it.';
+else fetch('https://api.github.com/repos/ManassiaK/yt-downloader/releases/latest').then(r => r.ok ? r.json() : null).then(release => {
+  const setup = release?.assets?.find(a => a.name === 'YtDownloader-Setup.exe');
+  if (setup) for (const note of notes) note.textContent = `Version ${release.tag_name.replace(/^v/, '')}, ${Math.round(setup.size / 1e6)} MB, for Windows 10 or 11, 64-bit`;
+}).catch(() => { });
+</script>
+</body>
+</html>

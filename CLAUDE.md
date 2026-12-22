@@ -38,6 +38,14 @@ What it looks like is in `src/YtDownloader.App/Look`:
 - While a button is held down the pointer counts as being on the button and not on what is in it, so `Surface` gets that from the button (`IsLit`). A popup stands where its outermost part is, so that part must not be the one that is scaled.
 - One main button (`MainButton`) stands out at a time, text is in sentence case and only Regular or Medium, and lists are rows with 2 between them and round outer corners.
 
+The installer is `installer/setup.iss`, built by `installer/build.ps1`:
+
+- It refuses to go on while a window is open, which it knows from the names in `QueueSlot`, so that no recording is cut off. Keep the two in step.
+- Its uninstaller can delete `%LOCALAPPDATA%\YtDownloader`. Test that only with a build that has `/DDataFolder=YtDownloader-test`, or this PC's own settings go.
+- `AppId` and the name `YtDownloader-Setup.exe` must stay: updates and the download buttons go by them.
+
+The landing page is `docs/index.html`, in one file, and is live a minute after a push to `main`. Its colours are copies of the ones in `Look`, and its fonts are the app's, cut down to Latin letters. Pictures of the app only show Blender's open films, which may be shared.
+
 ## Rules that are easy to break
 
 - Never call YouTube from a test. Real runs by hand must be few: they can get this PC's connection blocked.
