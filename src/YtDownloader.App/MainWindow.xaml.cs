@@ -95,6 +95,7 @@ public partial class MainWindow : Window
             ("Up to 720p", new(QualityKind.MaxHeight, 720)),
             ("Plays everywhere (H.264)", new(QualityKind.Compatible)),
             ("Audio only", new(QualityKind.AudioOnly)),
+            ("Audio only (MP3)", new(QualityKind.Mp3)),
         ];
         foreach (var (name, pref) in prefs) PlaylistQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         PlaylistQuality.SelectedIndex = 0;
@@ -301,6 +302,7 @@ public partial class MainWindow : Window
     {
         DownloadStage.Starting => "Starting…",
         DownloadStage.Cutting => "Cutting…",
+        DownloadStage.Converting => "Converting to MP3…",
         DownloadStage.Finishing => "Finishing…",
         DownloadStage.Done => "Done",
         _ => "Downloading"

@@ -1,6 +1,6 @@
 # YT Downloader
 
-A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist or channel and records streams that are live or saves a part that already aired. Subtitles can be saved alongside, and unfinished downloads continue the next time the app opens.
+A Windows program that downloads all of a YouTube video or livestream, or only a section of it, in the best quality YouTube serves and without re-encoding. It also downloads chosen videos from a playlist or channel and records streams that are live or saves a part that already aired. The sound can also be saved alone, as it is or as an MP3. Subtitles can be saved alongside, and unfinished downloads continue the next time the app opens.
 
 - Streams are fetched over many connections at once, and of a section only the part of the video that holds it. That also goes for a live stream that has just ended, which YouTube serves in thousands of small fragments for some hours.
 - Recording a live stream from its start fetches what already aired the same way, many times faster than it aired, and then goes on with what airs.

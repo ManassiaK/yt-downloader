@@ -174,6 +174,21 @@ public sealed class DownloaderTests : IDisposable
         Assert.Empty(AskedOf("/137"));
     }
 
+    [Fact]
+    public async Task An_mp3_is_made_from_the_sound_alone()
+    {
+        var result = await Run(Request(Info(), quality: QualityKind.Mp3));
+        Assert.Equal("Clip.mp3", Path.GetFileName(result.Path));
+        Assert.Null(result.Note);
+        var file = File.ReadAllText(result.Path);
+        Assert.Contains($"<{FakeTools.HashOf(Sound)}>", file);
+        Assert.Contains("-c:a libmp3lame", file);
+        Assert.Empty(AskedOf("/137"));
+        // It says what takes the time.
+        Assert.Contains(_progress, p => p.Stage == DownloadStage.Converting);
+        Assert.DoesNotContain(_progress, p => p.Stage == DownloadStage.Finishing);
+    }
+
     // ---- Sections ----
 
     [Fact]

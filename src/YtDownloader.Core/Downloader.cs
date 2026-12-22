@@ -157,7 +157,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         }
 
         string? subtitles = null, subtitleNote = null;
-        progress?.Report(new DownloadProgress(DownloadStage.Finishing, 0.98));
+        progress?.Report(new DownloadProgress(q.IsMp3 ? DownloadStage.Converting : DownloadStage.Finishing, 0.98));
         if (subtitlesComing is not null)
         {
             (var asSent, subtitleNote) = await subtitlesComing.ConfigureAwait(false);

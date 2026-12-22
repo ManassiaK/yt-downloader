@@ -21,7 +21,7 @@ In `src/YtDownloader.Core`:
 - `Downloader` runs a download: addresses, fetching, cutting, labels, saving. When YouTube refuses a stream before anything worth keeping came in, yt-dlp gets to try.
 - `PieceFile` fetches a stream that is one file. `FragmentStream` fetches one that comes in numbered fragments (live, or ended some hours ago). Both ask through `VideoServer`, which handles retries, refusals and new addresses.
 - `LiveRecorder` records: from now on with yt-dlp, from the start with `LiveCatchUp`. `LiveSectionDownloader` (`LiveSection.cs`) saves a part that aired.
-- `CutPlanner` builds the ffmpeg and ffprobe commands for cuts, `Finisher` (`Labels.cs`) the one that joins and labels.
+- `CutPlanner` builds the ffmpeg and ffprobe commands for cuts, `Finisher` (`Labels.cs`) the one that joins and labels, and that makes an MP3.
 - `ErrorText.HitsEveryVideo` decides whether an error pauses the whole queue. Such an error must never lead to another try.
 - `WorkFolder` holds unfinished files in `.partial-*` inside the save folder. An unfinished recording is never deleted.
 

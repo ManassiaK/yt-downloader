@@ -73,6 +73,8 @@ public static class ErrorText
                 : $"Couldn't read the sign-in from {name}. Check that {name} is installed and signed in to YouTube.";
         }
 
+        if (Has("Encoder not found")) return "The ffmpeg installed on this PC can't make this kind of file. Install the full version of ffmpeg, then try again.";
+
         // Anything else: drop yt-dlp's prefixes and command-line advice.
         if (text.StartsWith("ERROR:", StringComparison.OrdinalIgnoreCase)) text = text[6..].Trim();
         if (text.StartsWith('[') && text.IndexOf("] ", StringComparison.Ordinal) is var i and > 0) text = text[(i + 2)..];

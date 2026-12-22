@@ -5,7 +5,7 @@ using System.Text;
 
 namespace YtDownloader.Core;
 
-public enum DownloadStage { Starting, Downloading, Cutting, Finishing, Done }
+public enum DownloadStage { Starting, Downloading, Cutting, Converting, Finishing, Done }
 
 /// <summary>Progress of one download. Fraction is 0 to 1 across the whole job when known.</summary>
 public sealed record DownloadProgress(DownloadStage Stage, double? Fraction = null, double? BytesPerSecond = null, TimeSpan? Eta = null)

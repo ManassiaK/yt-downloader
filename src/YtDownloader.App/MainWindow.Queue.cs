@@ -34,8 +34,8 @@ public partial class MainWindow
                 var progress = new Progress<DownloadProgress>(p =>
                 {
                     if (item.State != QueueState.Running || token.IsCancellationRequested) return;
-                    // How far a cut is isn't known, so its fraction would stand still.
-                    item.Report(p.Stage == DownloadStage.Cutting ? null : p.Fraction, Describe(p));
+                    // How far these are isn't known, so their fraction would stand still.
+                    item.Report(p.Stage is DownloadStage.Cutting or DownloadStage.Converting ? null : p.Fraction, Describe(p));
                 });
                 try
                 {

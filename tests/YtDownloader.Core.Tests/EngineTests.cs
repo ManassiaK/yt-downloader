@@ -76,9 +76,12 @@ public class EngineTests
         Assert.Equal("AAC", compat.Audio!.AudioCodecName);
         Assert.Equal("mp4", compat.Container);
 
-        var audio = options[^1];
+        var audio = options[^2];
         Assert.True(audio.IsAudioOnly);
         Assert.Equal("opus", audio.Container);
+        var mp3 = options[^1];
+        Assert.True(mp3.IsAudioOnly);
+        Assert.Equal(("mp3", audio.Audio), (mp3.Container, mp3.Audio));
 
         var heights = options.Where(o => !o.IsAudioOnly).Select(o => o.Video!.Height!.Value).ToList();
         Assert.Equal(heights.OrderByDescending(h => h), heights);
@@ -98,6 +101,8 @@ public class EngineTests
         var best = QualityCatalog.Build(Video())[0];
         long bytes = best.EstimateBytes(60);
         Assert.InRange(bytes, 60_000_000, 75_000_000);
+        // An MP3 has a rate of its own, whatever that of the stream it is made from.
+        Assert.InRange(QualityCatalog.Build(Video())[^1].EstimateBytes(60), 1_500_000, 2_200_000);
     }
 
     [Fact]
@@ -110,7 +115,8 @@ public class EngineTests
         Assert.False(p1080.IsCompatible);
         Assert.Equal(144, QualityCatalog.Resolve(options, new QualityPreference(QualityKind.MaxHeight, 100)).Video!.Height);
         Assert.True(QualityCatalog.Resolve(options, new QualityPreference(QualityKind.Compatible)).IsCompatible);
-        Assert.True(QualityCatalog.Resolve(options, new QualityPreference(QualityKind.AudioOnly)).IsAudioOnly);
+        // Both are sound alone, so they must not be taken for each other when a saved queue is read again.
+        Assert.All(options.Where(o => o.IsAudioOnly), o => Assert.Same(o, QualityCatalog.Resolve(options, QualityCatalog.PreferenceFor(o))));
     }
 
     [Fact]

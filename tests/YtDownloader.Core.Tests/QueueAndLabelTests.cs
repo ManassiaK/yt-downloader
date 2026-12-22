@@ -136,6 +136,11 @@ public sealed class QueueAndLabelTests : IDisposable
         Assert.StartsWith(shown, ErrorText.Friendly(message));
     }
 
+    [Fact]
+    public void An_ffmpeg_that_lacks_something_is_what_the_error_is_about() =>
+        Assert.StartsWith("The ffmpeg installed on this PC", ErrorText.Friendly(ProcessRunner.LastErrorLine(
+            "[aost#0:0 @ 01] Unknown encoder 'libmp3lame'\nError opening output file x.mp3.\nError opening output files: Encoder not found\n")));
+
     [Theory]
     [InlineData("ERROR: [youtube] abc: Private video. Sign in if you've been granted access to this video. Use --cookies-from-browser or --cookies for the authentication.")]
     [InlineData("ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users. Use --cookies-from-browser or --cookies for the authentication.")]
@@ -197,6 +202,8 @@ public sealed class QueueAndLabelTests : IDisposable
         Assert.Equal("-v error -y -i v.mkv -i a.mka -f ffmetadata -i l.txt -i c.jpg -map 0:v:0 -map 1:a:0 -map 3:v:0 -map_metadata 2 -map_chapters 2 -c copy "
             + "-disposition:v:1 attached_pic -movflags +faststart o.mp4", Line("o.mp4", video, audio));
         Assert.Contains("-map 2:v:0 -map_metadata 1 -map_chapters 1 -c copy -disposition:v:0 attached_pic", Line("o.m4a", audio));
+        Assert.Equal("-v error -y -i a.mka -f ffmetadata -i l.txt -i c.jpg -map 0:a:0 -map 2:v:0 -map_metadata 1 -map_chapters 1 -c copy -c:a libmp3lame -q:a 0 "
+            + "-id3v2_version 3 -disposition:v:0 attached_pic -metadata:s:v comment=Cover (front) o.mp3", Line("o.mp3", audio));
         // In an Ogg file the cover is part of the labels.
         Assert.DoesNotContain("c.jpg", Line("o.opus", audio));
         Assert.Contains("METADATA_BLOCK_PICTURE=", FileLabels.For(Info()).ToFfmetadata([1, 2, 3]));

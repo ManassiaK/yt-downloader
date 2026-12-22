@@ -78,7 +78,7 @@ public sealed record FileLabels(string Title, string? Channel, DateOnly? Publish
 /// <summary>A file that goes into the saved one, and which of its streams to take: "v:0", "a:0", or empty for all.</summary>
 public sealed record FinishInput(string File, string Streams);
 
-/// <summary>Joins finished streams into the file that gets saved, with its labels and cover inside. Nothing is re-encoded.</summary>
+/// <summary>Joins finished streams into the file that gets saved, with its labels and cover inside. Only the sound of an MP3 is re-encoded.</summary>
 public sealed class Finisher(ToolPaths tools)
 {
     /// <summary>Builds the file. Returns what is missing from it, or null: labels are never a reason to lose a download.</summary>
@@ -104,6 +104,7 @@ public sealed class Finisher(ToolPaths tools)
     }
 
     static bool IsOgg(string file) => file.EndsWith(".opus", StringComparison.OrdinalIgnoreCase);
+    static bool IsMp3(string file) => file.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase);
     static bool IsMp4(string file) =>
         Path.GetExtension(file).Equals(".mp4", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(file).Equals(".m4a", StringComparison.OrdinalIgnoreCase);
 
@@ -114,7 +115,7 @@ public sealed class Finisher(ToolPaths tools)
         var args = new List<string> { "-v", "error", "-y" };
         foreach (var input in inputs) args.AddRange(["-i", input.File]);
         if (labels is not null) args.AddRange(["-f", "ffmetadata", "-i", labels]);
-        bool coverStream = cover is not null && IsMp4(output);
+        bool coverStream = cover is not null && (IsMp4(output) || IsMp3(output));
         if (coverStream) args.AddRange(["-i", cover!]);
 
         for (int i = 0; i < inputs.Count; i++)
@@ -122,9 +123,13 @@ public sealed class Finisher(ToolPaths tools)
         if (coverStream) args.AddRange(["-map", $"{inputs.Count + (labels is null ? 0 : 1)}:v:0"]);
         if (labels is not null) args.AddRange(["-map_metadata", $"{inputs.Count}", "-map_chapters", $"{inputs.Count}"]);
         args.AddRange(["-c", "copy"]);
+        // The best variable rate, so that as little as possible is lost. Windows and older players want labels of version 3.
+        if (IsMp3(output)) args.AddRange(["-c:a", "libmp3lame", "-q:a", "0", "-id3v2_version", "3"]);
         if (coverStream) args.AddRange([$"-disposition:v:{inputs.Count(i => i.Streams.StartsWith('v'))}", "attached_pic"]);
         else if (cover is not null && !IsOgg(output))
             args.AddRange(["-attach", cover, "-metadata:s:t", "mimetype=image/jpeg", "-metadata:s:t", "filename=cover.jpg"]);
+        // Without this an MP3 says its picture is of some other kind, and not every player shows that one.
+        if (coverStream && IsMp3(output)) args.AddRange(["-metadata:s:v", "comment=Cover (front)"]);
         if (IsMp4(output)) args.AddRange(["-movflags", "+faststart"]);
         args.Add(output);
         return [.. args];

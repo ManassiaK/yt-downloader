@@ -211,4 +211,19 @@ public sealed class RealFfmpegTests(VideoOnAServer server) : IClassFixture<Video
         Assert.Equal(["opus", "mjpeg"], Codecs(file));
         Assert.Equal("Clip = 1 [0:00:10-0:00:20]", Title(file.GetProperty("streams")[0]));
     }
+    [FfmpegFact]
+    public async Task An_mp3_has_its_cover_title_and_chapters()
+    {
+        var section = await Look(await Save(QualityKind.Mp3, new TimeRange(20, 40)));
+        Assert.InRange(Length(section), 19.9, 20.1);
+        Assert.Equal(["mp3", "mjpeg"], Codecs(section));
+        Assert.Equal("Clip = 1 [0:00:20-0:00:40]", Title(section.GetProperty("format")));
+        var chapters = section.GetProperty("chapters").EnumerateArray().ToList();
+        Assert.Equal(["One", "Two"], chapters.Select(Title));
+        Assert.InRange(Seconds(chapters[1], "start_time"), 9.9, 10.1);
+
+        var whole = await Look(await Save(QualityKind.Mp3));
+        Assert.InRange(Length(whole), 59.9, 60.1);
+        Assert.Equal("Cover (front)", whole.GetProperty("streams")[1].GetProperty("tags").GetProperty("comment").GetString());
+    }
 }

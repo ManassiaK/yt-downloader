@@ -5,17 +5,23 @@ namespace YtDownloader.Core;
 /// <summary>One row of the quality list: a video stream, an audio stream, or both.</summary>
 public sealed record QualityOption(string Label, string Detail, StreamFormat? Video, StreamFormat? Audio, string Container, bool IsCompatible)
 {
+    /// <summary>What the best variable rate of an MP3 comes to for music. It is mostly more than the stream it is made from has.</summary>
+    const double Mp3Kbps = 245;
+
     public bool IsAudioOnly => Video is null;
+    /// <summary>The one kind of file whose sound isn't kept as YouTube sends it, which has no MP3.</summary>
+    public bool IsMp3 => Container == "mp3";
 
     /// <summary>Estimated size of the given number of seconds, from the streams' bitrates.</summary>
     public long EstimateBytes(double seconds)
     {
-        double kbps = (Video?.BitrateKbps ?? 0) + (Audio?.BitrateKbps ?? 0);
+        double kbps = IsMp3 ? Mp3Kbps : (Video?.BitrateKbps ?? 0) + (Audio?.BitrateKbps ?? 0);
         return (long)(kbps * 1000 / 8 * seconds);
     }
 }
 
-public enum QualityKind { Best, MaxHeight, Compatible, AudioOnly }
+/// <summary>The queue is saved with these as numbers, so a new one goes at the end.</summary>
+public enum QualityKind { Best, MaxHeight, Compatible, AudioOnly, Mp3 }
 
 /// <summary>A quality choice that can be applied to any video, used for playlists.</summary>
 public sealed record QualityPreference(QualityKind Kind, int MaxHeight = 0)
@@ -25,7 +31,7 @@ public sealed record QualityPreference(QualityKind Kind, int MaxHeight = 0)
 
 public static class QualityCatalog
 {
-    /// <summary>Builds the quality list, best first, ending with a plays-everywhere row and audio only.</summary>
+    /// <summary>Builds the quality list, best first, ending with audio only, as it is and as MP3.</summary>
     public static IReadOnlyList<QualityOption> Build(MediaInfo info)
     {
         ArgumentNullException.ThrowIfNull(info);
@@ -66,7 +72,10 @@ public static class QualityCatalog
         }
 
         if (bestAudio is not null)
+        {
             options.Add(new QualityOption("Audio only", bestAudio.AudioCodecName, null, bestAudio, bestAudio.AudioCodecName == "Opus" ? "opus" : "m4a", false));
+            options.Add(new QualityOption("Audio only, MP3", "Plays everywhere, re-encoded", null, bestAudio, "mp3", false));
+        }
 
         return options;
     }
@@ -74,6 +83,7 @@ public static class QualityCatalog
     /// <summary>Describes a row so that Resolve picks the same one when the video is read again.</summary>
     public static QualityPreference PreferenceFor(QualityOption option) =>
         option is null ? throw new ArgumentNullException(nameof(option))
+        : option.IsMp3 ? new(QualityKind.Mp3)
         : option.IsAudioOnly ? new(QualityKind.AudioOnly)
         : option.IsCompatible ? new(QualityKind.Compatible)
         : new(QualityKind.MaxHeight, option.Video!.Lines ?? 0);
@@ -86,7 +96,8 @@ public static class QualityCatalog
         var videoRows = options.Where(o => !o.IsAudioOnly).ToList();
         QualityOption? pick = pref.Kind switch
         {
-            QualityKind.AudioOnly => options.FirstOrDefault(o => o.IsAudioOnly),
+            QualityKind.AudioOnly => options.FirstOrDefault(o => o.IsAudioOnly && !o.IsMp3),
+            QualityKind.Mp3 => options.FirstOrDefault(o => o.IsMp3),
             QualityKind.Compatible => options.FirstOrDefault(o => o.IsCompatible),
             QualityKind.MaxHeight => videoRows.FirstOrDefault(o => !o.IsCompatible && o.Video!.Lines <= pref.MaxHeight) ?? videoRows.LastOrDefault(),
             _ => null,
