@@ -10,6 +10,7 @@ public static class YtDlpJson
     {
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("yt-dlp's answer isn't an object.");
         return Str(root, "_type") == "playlist"
             ? new ProbeResult(null, ParsePlaylist(root))
             : new ProbeResult(ParseVideo(root), null);
@@ -18,11 +19,13 @@ public static class YtDlpJson
     static MediaInfo ParseVideo(JsonElement e)
     {
         var formats = new List<StreamFormat>();
+        var addresses = new Dictionary<string, StreamAddress>();
         Storyboard? storyboard = null;
         if (e.TryGetProperty("formats", out var fs) && fs.ValueKind == JsonValueKind.Array)
         {
             foreach (var f in fs.EnumerateArray())
             {
+                if (f.ValueKind != JsonValueKind.Object) continue;
                 var vcodec = Codec(f, "vcodec");
                 var acodec = Codec(f, "acodec");
                 if (vcodec is null && acodec is null)
@@ -32,21 +35,26 @@ public static class YtDlpJson
                         && board.TileWidth > (storyboard?.TileWidth ?? 0)) storyboard = board;
                     continue;
                 }
+                var id = Str(f, "format_id") ?? "";
+                var protocol = Str(f, "protocol") ?? "";
                 formats.Add(new StreamFormat(
-                    Str(f, "format_id") ?? "",
+                    id,
                     Str(f, "ext") ?? "",
-                    (int?)Num(f, "width"),
-                    (int?)Num(f, "height"),
+                    Int(f, "width"),
+                    Int(f, "height"),
                     Num(f, "fps"),
                     vcodec,
                     acodec,
                     Num(f, "tbr") ?? Num(f, "vbr") ?? Num(f, "abr"),
                     (long?)(Num(f, "filesize") ?? Num(f, "filesize_approx")),
-                    Str(f, "protocol") ?? "",
+                    protocol,
                     Str(f, "dynamic_range"),
-                    (int?)Num(f, "audio_channels"),
-                    (int)(Num(f, "language_preference") ?? -1),
-                    IsPremium: Num(f, "source_preference") >= 90 || (Str(f, "format_note")?.Contains("Premium") ?? false)));
+                    Int(f, "audio_channels"),
+                    Int(f, "language_preference") ?? -1,
+                    IsPremium: Num(f, "source_preference") >= 90 || (Str(f, "format_note")?.Contains("Premium", StringComparison.Ordinal) ?? false)));
+                // Saves asking yt-dlp for them again when the download starts.
+                if (id.Length > 0 && Str(f, "url") is { } url && url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    addresses[id] = new StreamAddress(url, f.TryGetProperty("http_headers", out var h) ? StreamSources.ReadHeaders(h) : new Dictionary<string, string>());
             }
         }
 
@@ -55,15 +63,15 @@ public static class YtDlpJson
         {
             foreach (var c in cs.EnumerateArray())
             {
-                if (Num(c, "start_time") is double s && Num(c, "end_time") is double end)
+                if (c.ValueKind == JsonValueKind.Object && Num(c, "start_time") is double s && Num(c, "end_time") is double end)
                     chapters.Add(new Chapter(Str(c, "title") ?? "", s, end));
             }
         }
 
-        var id = Str(e, "id") ?? "";
+        var videoId = Str(e, "id") ?? "";
         return new MediaInfo(
-            id,
-            Str(e, "title") ?? id,
+            videoId,
+            Str(e, "title") ?? videoId,
             Str(e, "channel") ?? Str(e, "uploader"),
             Num(e, "duration"),
             Live(Str(e, "live_status")),
@@ -74,7 +82,8 @@ public static class YtDlpJson
             storyboard,
             Str(e, "language"),
             ParseSubtitles(e),
-            DateOnly.TryParseExact(Str(e, "upload_date"), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null);
+            DateOnly.TryParseExact(Str(e, "upload_date"), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day) ? day : null,
+            addresses.Count > 0 ? addresses : null);
     }
 
     /// <summary>
@@ -93,12 +102,12 @@ public static class YtDlpJson
                 var forms = track.Value.EnumerateArray().Where(f => f.ValueKind == JsonValueKind.Object).ToList();
                 if (!forms.Any(f => Str(f, "ext") == "json3")) continue;
                 var name = forms.Select(f => Str(f, "name")).FirstOrDefault(n => !string.IsNullOrEmpty(n)) ?? track.Name;
-                tracks.Add(new SubtitleTrack(track.Name, name.Replace(" (Original)", ""), automatic));
+                tracks.Add(new SubtitleTrack(track.Name, name.Replace(" (Original)", "", StringComparison.Ordinal), automatic));
             }
         }
         Add("subtitles", false, code => code != "live_chat");
         var spoken = Str(e, "language") is { } l ? SubtitleTrack.Base(l) : null;
-        Add("automatic_captions", true, code => code.EndsWith("-orig") && (spoken is null || SubtitleTrack.Base(code) == spoken));
+        Add("automatic_captions", true, code => code.EndsWith("-orig", StringComparison.Ordinal) && (spoken is null || SubtitleTrack.Base(code) == spoken));
         return tracks;
     }
 
@@ -108,11 +117,11 @@ public static class YtDlpJson
         var sheets = new List<StoryboardSheet>();
         foreach (var fragment in fragments.EnumerateArray())
         {
-            if (Str(fragment, "url") is string url && Num(fragment, "duration") is double duration)
+            if (fragment.ValueKind == JsonValueKind.Object && Str(fragment, "url") is string url && Num(fragment, "duration") is double duration)
                 sheets.Add(new StoryboardSheet(url, duration));
         }
-        int width = (int)(Num(f, "width") ?? 0), height = (int)(Num(f, "height") ?? 0);
-        int rows = (int)(Num(f, "rows") ?? 0), columns = (int)(Num(f, "columns") ?? 0);
+        int width = Int(f, "width") ?? 0, height = Int(f, "height") ?? 0;
+        int rows = Int(f, "rows") ?? 0, columns = Int(f, "columns") ?? 0;
         double fps = Num(f, "fps") ?? 0;
         if (sheets.Count == 0 || width <= 0 || height <= 0 || rows <= 0 || columns <= 0 || fps <= 0) return null;
         return new Storyboard(width, height, rows, columns, fps, sheets);
@@ -121,7 +130,7 @@ public static class YtDlpJson
     static PlaylistInfo ParsePlaylist(JsonElement e)
     {
         var entries = new List<PlaylistEntry>();
-        var seen = new HashSet<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         bool listsPlaylists = false;
         void Add(JsonElement list, bool nested)
         {
@@ -141,8 +150,8 @@ public static class YtDlpJson
             }
         }
         Add(e, nested: false);
-        var pid = Str(e, "id") ?? "";
-        return new PlaylistInfo(pid, Str(e, "title") ?? pid, Str(e, "channel") ?? Str(e, "uploader"), entries, listsPlaylists);
+        var playlistId = Str(e, "id") ?? "";
+        return new PlaylistInfo(playlistId, Str(e, "title") ?? playlistId, Str(e, "channel") ?? Str(e, "uploader"), entries, listsPlaylists);
     }
 
     static LiveState Live(string? status) => status switch
@@ -164,4 +173,8 @@ public static class YtDlpJson
 
     static double? Num(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    /// <summary>A whole number, or null when there is none or it is out of range.</summary>
+    static int? Int(JsonElement e, string name) =>
+        Num(e, name) is double d && d >= int.MinValue && d <= int.MaxValue ? (int)d : null;
 }

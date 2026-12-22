@@ -13,9 +13,10 @@ public sealed class QueueSlot : IDisposable
     QueueSlot(string path, Mutex claim) { _path = path; _claim = claim; }
 
     /// <summary>Takes a free place and collects the unfinished downloads of every window that isn't open any more.</summary>
+    /// <returns>No slot when all of them are taken; the queue then isn't kept.</returns>
     public static (QueueSlot? Slot, IReadOnlyList<SavedDownload> Unfinished) Open(string? directory = null, string claimName = "YtDownloader.Queue")
     {
-        directory ??= Path.GetDirectoryName(QueueStore.DefaultPath)!;
+        directory ??= AppSettings.DataDirectory;
         QueueSlot? mine = null;
         var unfinished = new List<SavedDownload>();
         for (int i = 1; i <= Slots; i++)

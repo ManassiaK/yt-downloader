@@ -1,19 +1,16 @@
 using System.Buffers;
+using System.Globalization;
 using System.Net;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 
 namespace YtDownloader.Core;
 
-/// <summary>Where a stream can be read. YouTube's addresses stop working after some hours.</summary>
-public sealed record StreamAddress(string Url, IReadOnlyDictionary<string, string> Headers);
-
-/// <summary>Gives a stream's address, or a fresh one when the address that was refused is passed in.</summary>
-public delegate Task<StreamAddress> AddressSource(StreamAddress? refused, CancellationToken ct);
-
 /// <summary>
 /// A stream fetched in pieces over many connections, whole or only in part. Every byte keeps its
 /// place in the file and what is missing takes no room, so a part is cut just like the whole.
+/// What arrives is written straight to its place, so memory use stays small however many
+/// connections there are.
 ///
 /// Measured: YouTube sends one connection 11 to 14 MB/s of a video that few people watch, and 16
 /// together 50 or more. It slows any request for over 10 MB down to about playback speed.
@@ -24,18 +21,22 @@ public sealed class PieceFile : IDisposable
     /// <summary>What these files are called. What is in them is listed beside them, under the same name plus ".done".</summary>
     public const string Extension = ".pieces";
     const string ListExtension = ".done";
+    /// <summary>The list is written under this name first, so that a crash can't leave half a list.</summary>
+    const string NewListExtension = ".done.new";
     const int Connections = 16;
+    const int BufferSize = 256 << 10;
 
     readonly HttpClient _http;
     readonly AddressSource _address;
     readonly string _path;
     readonly TimeSpan _pause;
     readonly SafeFileHandle _file;
-    readonly HashSet<int> _done = [];
+    readonly HashSet<int> _done;
+    readonly Lock _lock = new();
 
-    PieceFile(HttpClient http, AddressSource address, string path, TimeSpan pause, SafeFileHandle file, long size)
+    PieceFile(HttpClient http, AddressSource address, string path, TimeSpan pause, SafeFileHandle file, long size, HashSet<int> done)
     {
-        (_http, _address, _path, _pause, _file, Size) = (http, address, path, pause, file, size);
+        (_http, _address, _path, _pause, _file, Size, _done) = (http, address, path, pause, file, size, done);
     }
 
     /// <summary>The size of the whole stream.</summary>
@@ -46,68 +47,88 @@ public sealed class PieceFile : IDisposable
     public static async Task<PieceFile> OpenAsync(HttpClient http, AddressSource address, string path, CancellationToken ct, TimeSpan? pause = null)
     {
         var wait = pause ?? TimeSpan.FromSeconds(1);
-        if (File.Exists(path) && File.Exists(path + ListExtension))
-        {
-            var kept = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, FileOptions.Asynchronous);
-            var again = new PieceFile(http, address, path, wait, kept, RandomAccess.GetLength(kept));
-            foreach (var line in File.ReadAllLines(path + ListExtension)) again._done.Add(int.Parse(line));
-            // Only written again once this is closed, so a crash can't leave a list that says too much.
-            File.Delete(path + ListExtension);
-            return again;
-        }
+        if (Reopen(http, address, path, wait) is { } kept) return kept;
 
         // The first piece says how long the stream is. It also holds the index, which every cut needs.
-        var buffer = new byte[PieceSize];
-        var (length, size) = await ReadAsync(http, address, wait, 0, buffer, null, ct);
+        SafeFileHandle? file = null;
+        try
+        {
+            long size = await ReadAsync(http, address, wait, 0, PieceSize, total =>
+                file is null ? file = Create(path, total)
+                : RandomAccess.GetLength(file) == total ? file
+                : throw new StreamChangedException(), null, ct).ConfigureAwait(false);
+            return new PieceFile(http, address, path, wait, file!, size, [0]);
+        }
+        catch
+        {
+            file?.Dispose();
+            TryDelete(path); // Without a list it would never be continued.
+            throw;
+        }
+    }
+
+    /// <summary>Opens a file that was closed properly before. Null when there is none that can be trusted.</summary>
+    static PieceFile? Reopen(HttpClient http, AddressSource address, string path, TimeSpan pause)
+    {
+        var list = path + ListExtension;
+        if (!File.Exists(path) || !File.Exists(list)) return null;
+        var file = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, FileOptions.Asynchronous);
+        try
+        {
+            long size = RandomAccess.GetLength(file);
+            var done = ReadList(list, (int)((size + PieceSize - 1) / PieceSize));
+            // Only written again once this is closed, so a crash can't leave a list that says too much.
+            File.Delete(list);
+            if (done is not null && done.Contains(0)) return new PieceFile(http, address, path, pause, file, size, done);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        file.Dispose();
+        return null;
+    }
+
+    /// <summary>Reads the numbers of the pieces that are in the file. Null when the list isn't one this class wrote.</summary>
+    static HashSet<int>? ReadList(string list, int pieces)
+    {
+        var done = new HashSet<int>();
+        foreach (var line in File.ReadLines(list))
+        {
+            if (!int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out var piece) || piece >= pieces) return null;
+            done.Add(piece);
+        }
+        return done;
+    }
+
+    static SafeFileHandle Create(string path, long size)
+    {
+        // Made sparse through a handle of its own: that call needs one that isn't asynchronous.
         using (var empty = File.OpenHandle(path, FileMode.Create, FileAccess.ReadWrite))
         {
             LeaveGapsEmpty(empty);
             RandomAccess.SetLength(empty, size);
         }
-        var file = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, FileOptions.Asynchronous);
-        var opened = new PieceFile(http, address, path, wait, file, size);
-        try
-        {
-            await RandomAccess.WriteAsync(file, buffer.AsMemory(0, length), 0, ct);
-            opened._done.Add(0);
-            return opened;
-        }
-        catch
-        {
-            opened.Dispose();
-            throw;
-        }
+        return File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read, FileOptions.Asynchronous);
     }
 
     /// <summary>How many bytes of a part are in the file, and how many the part has, both in whole pieces.</summary>
     public (long Done, long Total) Count(ByteRange part)
     {
         var pieces = Pieces(part).ToList();
-        return (pieces.Where(_done.Contains).Sum(Length), pieces.Sum(Length));
+        lock (_lock) return (pieces.Where(_done.Contains).Sum(Length), pieces.Sum(Length));
     }
 
     /// <summary>Fetches what is still missing of a part.</summary>
     /// <param name="received">Told how many bytes came in, from several threads. Negative when they have to be fetched again.</param>
-    public Task FetchAsync(ByteRange part, Action<int>? received, CancellationToken ct) =>
-        Parallel.ForEachAsync(
-            Pieces(part).Where(p => !_done.Contains(p)).ToList(),
-            new ParallelOptions { MaxDegreeOfParallelism = Connections, CancellationToken = ct },
-            async (piece, stop) =>
-            {
-                var buffer = ArrayPool<byte>.Shared.Rent(PieceSize);
-                try
-                {
-                    var wanted = buffer.AsMemory(0, (int)Length(piece));
-                    var (_, size) = await ReadAsync(_http, _address, _pause, Start(piece), wanted, received, stop);
-                    if (size != Size) throw new ToolException("The video changed on YouTube while it was downloading. Try again.");
-                    await RandomAccess.WriteAsync(_file, wanted, Start(piece), stop);
-                    lock (_done) _done.Add(piece);
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(buffer);
-                }
-            });
+    public Task FetchAsync(ByteRange part, Action<int>? received, CancellationToken ct)
+    {
+        List<int> missing;
+        lock (_lock) missing = [.. Pieces(part).Where(p => !_done.Contains(p))];
+        return Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = Connections, CancellationToken = ct }, async (piece, stop) =>
+        {
+            await ReadAsync(_http, _address, _pause, Start(piece), (int)Length(piece),
+                size => size == Size ? _file : throw new StreamChangedException(), received, stop).ConfigureAwait(false);
+            lock (_lock) _done.Add(piece);
+        });
+    }
 
     static long Start(int piece) => (long)piece * PieceSize;
     long Length(int piece) => Math.Min(PieceSize, Size - Start(piece));
@@ -120,23 +141,46 @@ public sealed class PieceFile : IDisposable
     }
 
     /// <summary>
-    /// Fills the buffer from one place in the stream, trying again when the connection fails.
-    /// Returns how much there was to read, which is less at the end, and the size of the whole stream.
+    /// Writes one stretch of the stream into its place in the file, trying again when the connection
+    /// fails. The stretch ends early where the stream does. Returns the size of the whole stream.
     /// </summary>
-    static Task<(int Length, long Size)> ReadAsync(HttpClient http, AddressSource source, TimeSpan pause, long from, Memory<byte> buffer, Action<int>? received, CancellationToken ct) =>
-        VideoServer.AskAsync<(int Length, long Size)>(http, source, pause,
+    /// <param name="fileFor">Gives the file to write to, once the size of the stream is known; throws when that size is wrong.</param>
+    static Task<long> ReadAsync(HttpClient http, AddressSource source, TimeSpan pause, long from, int length,
+        Func<long, SafeFileHandle> fileFor, Action<int>? received, CancellationToken ct) =>
+        VideoServer.AskAsync<long>(http, source, pause,
             address =>
             {
                 var request = StreamSources.Request(address.Url, address.Headers);
-                request.Headers.Range = new(from, from + buffer.Length - 1);
+                request.Headers.Range = new(from, from + length - 1);
                 return request;
             },
             async (response, read) =>
             {
                 if (response.StatusCode != HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not { Length: long size, From: long start } || start != from) return null;
-                int length = (int)Math.Min(buffer.Length, size - from), got = 0, n;
-                while (got < length && (n = await read(buffer[got..length])) > 0) got += n;
-                return got == length ? (length, size) : throw VideoServer.BrokeOff();
+                var file = fileFor(size);
+                long end = Math.Min(from + length, size), at = from;
+                var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+                try
+                {
+                    while (at < end)
+                    {
+                        // Gathers a full buffer before writing, so that the disk gets few large writes.
+                        int wanted = (int)Math.Min(buffer.Length, end - at), filled = 0;
+                        while (filled < wanted)
+                        {
+                            int n = await read(buffer.AsMemory(filled, wanted - filled)).ConfigureAwait(false);
+                            if (n == 0) throw VideoServer.BrokeOff();
+                            filled += n;
+                        }
+                        await RandomAccess.WriteAsync(file, buffer.AsMemory(0, filled), at, ct).ConfigureAwait(false);
+                        at += filled;
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+                return size;
             }, received, ct);
 
     /// <summary>Closes the file and writes down what is in it, so that it can be continued.</summary>
@@ -144,8 +188,19 @@ public sealed class PieceFile : IDisposable
     {
         if (_file.IsClosed) return;
         _file.Dispose();
-        try { File.WriteAllLines(_path + ListExtension, _done.Select(p => p.ToString())); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { TryDelete(_path + ListExtension); } // Without a list it starts over.
+        string[] lines;
+        lock (_lock) lines = [.. _done.Order().Select(p => p.ToString(CultureInfo.InvariantCulture))];
+        try
+        {
+            File.WriteAllLines(_path + NewListExtension, lines);
+            File.Move(_path + NewListExtension, _path + ListExtension, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without a list it starts over.
+            TryDelete(_path + NewListExtension);
+            TryDelete(_path + ListExtension);
+        }
     }
 
     /// <summary>True when a folder has more of a stream than the first piece, which every stream begins with.</summary>
@@ -155,7 +210,12 @@ public sealed class PieceFile : IDisposable
     /// <summary>Deletes such files from a folder, with their lists.</summary>
     public static void DeleteAll(string folder)
     {
-        foreach (var f in Directory.GetFiles(folder).Where(f => f.EndsWith(Extension) || f.EndsWith(Extension + ListExtension))) File.Delete(f);
+        foreach (var f in Directory.GetFiles(folder))
+        {
+            if (f.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)
+                || f.EndsWith(Extension + ListExtension, StringComparison.OrdinalIgnoreCase)
+                || f.EndsWith(Extension + NewListExtension, StringComparison.OrdinalIgnoreCase)) File.Delete(f);
+        }
     }
 
     static void TryDelete(string path)
@@ -168,7 +228,7 @@ public sealed class PieceFile : IDisposable
     static void LeaveGapsEmpty(SafeFileHandle file)
     {
         const uint SetSparse = 0x900C4;
-        if (OperatingSystem.IsWindows()) DeviceIoControl(file, SetSparse, 0, 0, 0, 0, out _, 0);
+        if (OperatingSystem.IsWindows()) _ = DeviceIoControl(file, SetSparse, 0, 0, 0, 0, out _, 0);
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -181,3 +241,6 @@ public readonly record struct ByteRange(long From, long To)
 {
     public static readonly ByteRange All = new(0, long.MaxValue);
 }
+
+/// <summary>The stream on YouTube isn't the size it was. What was fetched of it before is no use.</summary>
+public sealed class StreamChangedException() : ToolException("The video changed on YouTube while it was downloading. Try again.");

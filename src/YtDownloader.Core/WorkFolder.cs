@@ -8,6 +8,12 @@ public sealed class WorkFolder : IAsyncDisposable
 {
     const string Prefix = ".partial-", LockName = "in-use", KeptName = "kept";
     static readonly TimeSpan KeptFor = TimeSpan.FromDays(30);
+    /// <summary>How long folders of versions up to 0.4.0, which weren't marked, are left alone.</summary>
+    static readonly TimeSpan UnmarkedFor = TimeSpan.FromDays(1);
+    /// <summary>Programs that were just ended can take a moment to let go of their files.</summary>
+    const int Attempts = 20;
+    static readonly TimeSpan Retry = TimeSpan.FromMilliseconds(250);
+
     readonly FileStream _lock;
 
     WorkFolder(string path, FileStream inUse) { FullName = path; _lock = inUse; }
@@ -28,7 +34,7 @@ public sealed class WorkFolder : IAsyncDisposable
     {
         Directory.CreateDirectory(outputDirectory);
         if (kept is not null && Reopen(outputDirectory, kept, contents) is { } again) return again;
-        await Task.Run(() => DeleteLeftovers(outputDirectory));
+        await Task.Run(() => DeleteLeftovers(outputDirectory)).ConfigureAwait(false);
         var path = Path.Combine(outputDirectory, Prefix + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(path);
         // Held open for as long as the folder is used. Windows lets go of it even if the app crashes.
@@ -66,8 +72,7 @@ public sealed class WorkFolder : IAsyncDisposable
     public async Task<string?> SetAsideAsync(string contents)
     {
         if (!HasStreams) return null;
-        // Programs that were just ended can take a moment to let go of their files.
-        for (int attempt = 0; ; attempt++)
+        for (int attempt = 1; ; attempt++)
         {
             try
             {
@@ -80,8 +85,9 @@ public sealed class WorkFolder : IAsyncDisposable
                 }
                 foreach (var f in Directory.GetFiles(Streams))
                 {
-                    if (Path.GetFileName(f).Contains("-Frag") || Path.GetFileName(f).Contains(".temp.") || new FileInfo(f).Length == 0) File.Delete(f);
-                    else new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
+                    var name = Path.GetFileName(f);
+                    if (name.Contains("-Frag", StringComparison.Ordinal) || name.Contains(".temp.", StringComparison.Ordinal) || new FileInfo(f).Length == 0) File.Delete(f);
+                    else new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose(); // Still in use: not safe to keep yet.
                 }
                 if (!HasStreams) return null;
                 File.WriteAllText(PathOf(KeptName), contents);
@@ -90,8 +96,8 @@ public sealed class WorkFolder : IAsyncDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (attempt == 20) return null;
-                await Task.Delay(250);
+                if (attempt == Attempts) return null;
+                await Task.Delay(Retry).ConfigureAwait(false);
             }
         }
     }
@@ -104,10 +110,13 @@ public sealed class WorkFolder : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // Already gone, or a drive that isn't there.
     }
 
-    /// <summary>Deletes what was downloaded so far, to start over.</summary>
+    /// <summary>Deletes what was downloaded so far, to start over. The streams are left alone.</summary>
     public void Clear()
     {
-        foreach (var f in Directory.GetFiles(FullName).Where(f => Path.GetFileName(f) != LockName)) File.Delete(f);
+        foreach (var f in Directory.GetFiles(FullName))
+        {
+            if (Path.GetFileName(f) != LockName) File.Delete(f);
+        }
     }
 
     /// <summary>Removes folders that a crashed run left behind, and leaves alone any that are still in use.</summary>
@@ -123,8 +132,7 @@ public sealed class WorkFolder : IAsyncDisposable
                 if (DateTime.UtcNow - File.GetLastWriteTimeUtc(Path.Combine(folder, KeptName)) < KeptFor) continue;
                 var inUse = Path.Combine(folder, LockName);
                 if (File.Exists(inUse)) new FileStream(inUse, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
-                // Versions up to 0.4.0 didn't mark their folders, so there only age tells.
-                else if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(folder) < TimeSpan.FromDays(1)) continue;
+                else if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(folder) < UnmarkedFor) continue;
                 Directory.Delete(folder, recursive: true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -136,10 +144,9 @@ public sealed class WorkFolder : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _lock.Dispose();
+        await _lock.DisposeAsync().ConfigureAwait(false);
         if (Keep) return;
-        // Programs that were just ended can take a moment to let go of their files.
-        for (int attempt = 0; attempt < 20; attempt++)
+        for (int attempt = 1; attempt <= Attempts; attempt++)
         {
             try
             {
@@ -148,7 +155,7 @@ public sealed class WorkFolder : IAsyncDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                await Task.Delay(250);
+                await Task.Delay(Retry).ConfigureAwait(false);
             }
         }
     }

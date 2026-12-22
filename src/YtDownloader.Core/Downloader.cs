@@ -1,3 +1,6 @@
+using System.Text;
+using System.Text.Json;
+
 namespace YtDownloader.Core;
 
 public sealed record DownloadRequest(
@@ -9,6 +12,8 @@ public sealed record DownloadRequest(
     /// </summary>
     public static (DownloadRequest Request, string? Note) From(SavedDownload job, MediaInfo info)
     {
+        ArgumentNullException.ThrowIfNull(job);
+        ArgumentNullException.ThrowIfNull(info);
         if (info.Live == LiveState.IsLive) throw new ToolException("This stream is live right now. Load its own link to record it.");
         if (info.Live == LiveState.Upcoming) throw new ToolException("This stream hasn't started yet.");
         var quality = QualityCatalog.Resolve(QualityCatalog.Build(info), job.Quality);
@@ -17,6 +22,9 @@ public sealed record DownloadRequest(
         return (new DownloadRequest(info, quality, range, job.Cut, job.Folder, subtitles),
             subtitles is null && job.Subtitles is not null ? "this video has no subtitles" : null);
     }
+
+    /// <summary>The streams to fetch: the picture, the sound, or both.</summary>
+    internal IEnumerable<StreamFormat> Formats => new[] { Quality.Video, Quality.Audio }.OfType<StreamFormat>();
 }
 
 /// <summary>A finished download. Note says what is missing from it, such as subtitles that couldn't be saved.</summary>
@@ -36,14 +44,14 @@ public sealed class PartialDownload
 public sealed class YtDlpClient(ToolPaths tools)
 {
     /// <param name="wholePlaylist">For a video link that also names a playlist: true reads the playlist, false only the video.</param>
-    public async Task<ProbeResult> ProbeAsync(string url, bool wholePlaylist = false, CancellationToken ct = default, string[]? extraArgs = null)
+    public async Task<ProbeResult> ProbeAsync(string url, bool wholePlaylist = false, string[]? extraArgs = null, CancellationToken ct = default)
     {
         string[] args =
         [
             .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8",
             "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist", .. extraArgs ?? [], "-J", url,
         ];
-        var result = await YtDlpRunner.RunAsync(tools, args, ct: ct);
+        var result = await YtDlpRunner.RunAsync(tools, args, ct: ct).ConfigureAwait(false);
         if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StdOut))
             throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
         return YtDlpJson.Parse(result.StdOut);
@@ -53,6 +61,8 @@ public sealed class YtDlpClient(ToolPaths tools)
 /// <summary>Downloads a whole video, or only the section that is wanted, without re-encoding unless asked.</summary>
 public sealed class Downloader(ToolPaths tools, HttpClient http)
 {
+    const double DownloadShare = DownloadProgress.DownloadShare;
+
     /// <summary>The fetched video and audio, not joined yet, and the time in the video at which they start.</summary>
     sealed record Streams(string? Video, string? Audio, double Start);
 
@@ -63,21 +73,25 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
 
     /// <summary>Runs the download and returns the finished file.</summary>
     /// <param name="partial">Where to continue from. It is updated when the download stops or fails before it is done.</param>
-    public async Task<DownloadResult> RunAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, CancellationToken ct = default, PartialDownload? partial = null)
+    public async Task<DownloadResult> RunAsync(DownloadRequest request, IProgress<DownloadProgress>? progress = null, PartialDownload? partial = null, CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(request);
         var contents = Describe(request);
-        await using var work = await WorkFolder.CreateAsync(request.OutputDirectory, partial?.Folder, contents);
-        if (partial is not null) partial.Folder = null;
-        bool fetched = false;
-        try
+        var work = await WorkFolder.CreateAsync(request.OutputDirectory, partial?.Folder, contents).ConfigureAwait(false);
+        await using (work.ConfigureAwait(false))
         {
-            return await RunAsync(request, work, () => fetched = true, progress, ct);
-        }
-        catch (Exception) when (partial is not null && (ct.IsCancellationRequested ? partial.KeepWhenStopped : !fetched))
-        {
-            // After a failure with everything fetched, the streams themselves may be what is wrong, so those aren't kept.
-            partial.Folder = await work.SetAsideAsync(contents);
-            throw;
+            if (partial is not null) partial.Folder = null;
+            bool fetched = false;
+            try
+            {
+                return await RunAsync(request, work, () => fetched = true, progress, ct).ConfigureAwait(false);
+            }
+            catch (Exception) when (partial is not null && (ct.IsCancellationRequested ? partial.KeepWhenStopped : !fetched))
+            {
+                // After a failure with everything fetched, the streams themselves may be what is wrong, so those aren't kept.
+                partial.Folder = await work.SetAsideAsync(contents).ConfigureAwait(false);
+                throw;
+            }
         }
     }
 
@@ -86,31 +100,21 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
     /// ones. "pieces" sets them apart from what earlier versions kept, which fetched whole streams in order.
     /// </summary>
     static string Describe(DownloadRequest request) =>
-        string.Join(' ', Formats(request).Select(s => $"{s.Id}:{s.FileSize}").Prepend(request.Info.Id).Prepend("pieces"));
-
-    static IEnumerable<StreamFormat> Formats(DownloadRequest request) =>
-        new[] { request.Quality.Video, request.Quality.Audio }.OfType<StreamFormat>();
+        string.Join(' ', request.Formats.Select(s => $"{s.Id}:{s.FileSize}").Prepend(request.Info.Id).Prepend("pieces"));
 
     async Task<DownloadResult> RunAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
         var q = request.Quality;
-        var range = request.Range;
+        // The section as it is cut. The one that was asked for names the file.
+        var range = request.Range is { } asked ? CutPlanner.ToTheEnd(asked, request.Info.Duration) : null;
         progress?.Report(new DownloadProgress(DownloadStage.Starting));
         Streams streams;
         try
         {
             // A live stream that has ended comes in fragments for some hours and as one file after that.
-            // What was kept of the one is no use to the other.
-            if (Formats(request).Any(f => f.IsFragmented))
-            {
-                PieceFile.DeleteAll(work.Streams);
-                streams = await FetchFragmentsAsync(request, work, fetched, progress, ct);
-            }
-            else
-            {
-                FragmentStream.DeleteAll(work.Streams);
-                streams = await FetchAsync(request, work, fetched, progress, ct);
-            }
+            streams = request.Formats.Any(f => f.IsFragmented)
+                ? await FetchFragmentsAsync(request, range, work, fetched, progress, ct).ConfigureAwait(false)
+                : await FetchAsync(request, range, work, fetched, progress, ct).ConfigureAwait(false);
         }
         catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex) && !PieceFile.AnyStarted(work.Streams) && !FragmentStream.AnyStarted(work.Streams))
         {
@@ -118,91 +122,114 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
             work.Clear();
             PieceFile.DeleteAll(work.Streams);
             FragmentStream.DeleteAll(work.Streams);
-            await FetchWithYtDlpAsync(request, work.Streams, progress, ct);
+            await FetchWithYtDlpAsync(request, work.Streams, progress, ct).ConfigureAwait(false);
             fetched();
             var video = q.Video is null ? null : Find(work.Streams, q.Video.Id);
             var audio = q.Audio is null ? null : Find(work.Streams, q.Audio.Id);
             if (range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(new Fetched(video, audio), range, request.Cut, work.FullName, ct);
+            streams = range is null ? new Streams(video, audio, 0) : await CutAsync(new Fetched(video, audio), range, request.Cut, work.FullName, ct).ConfigureAwait(false);
         }
 
         string? subtitles = null, subtitleNote = null;
-        if (request.Subtitles is not null)
-            (subtitles, subtitleNote) = await FetchSubtitlesAsync(request, streams.Start, range?.End ?? double.MaxValue, work.FullName, ct);
+        if (request.Subtitles is { } track)
+            (subtitles, subtitleNote) = await FetchSubtitlesAsync(request.Info.Url, track, streams.Start, range?.End ?? double.MaxValue, work.FullName, ct).ConfigureAwait(false);
 
         progress?.Report(new DownloadProgress(DownloadStage.Finishing, 0.98));
         var built = work.PathOf("finished." + q.Container);
         var inputs = new List<FinishInput>();
         if (streams.Video is not null) inputs.Add(new FinishInput(streams.Video, "v:0"));
         if (streams.Audio is not null) inputs.Add(new FinishInput(streams.Audio, "a:0"));
-        var labelNote = await new Finisher(tools).RunAsync(inputs, FileLabels.For(request.Info, range, streams.Start), request.Info.Thumbnail, work.FullName, built, ct);
+        var labelNote = await new Finisher(tools).RunAsync(inputs, FileLabels.For(request.Info, request.Range, streams.Start), request.Info.Thumbnail, work.FullName, built, ct).ConfigureAwait(false);
 
         // Only finished files reach the save folder, and the subtitles get the video's name.
-        var final = FileNames.Publish(request.OutputDirectory, FileNames.Build(request.Info.Title, range), built, subtitles);
+        var final = FileNames.Publish(request.OutputDirectory, FileNames.Build(request.Info.Title, request.Range), built, subtitles);
         progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
         var notes = new[] { subtitleNote, labelNote }.OfType<string>().ToList();
         return new DownloadResult(final, notes.Count == 0 ? null : string.Join(", and ", notes));
     }
 
-    /// <summary>How much of the progress bar the download itself takes; the rest is cutting and joining.</summary>
-    const double DownloadShare = 0.95;
+    /// <summary>
+    /// Where each stream can be read. The addresses that came with the video are used while they
+    /// work, which saves asking yt-dlp, and YouTube, for them again.
+    /// </summary>
+    Func<string, AddressSource> AddressesOf(DownloadRequest request)
+    {
+        var ids = request.Formats.Select(f => f.Id).ToList();
+        return StreamSources.Renewing(c => StreamSources.GetAsync(tools, request.Info.Url, ids, c), StreamSources.Usable(request.Info.Addresses, ids));
+    }
 
     /// <summary>
     /// Fetches the streams over many connections, continuing what is there already. Of a section, only
     /// the bytes that hold it are fetched.
     /// </summary>
-    async Task<Streams> FetchAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    async Task<Streams> FetchAsync(DownloadRequest request, TimeRange? range, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
-        var formats = Formats(request).ToList();
-        var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, request.Info.Url, formats.Select(f => f.Id), c));
+        // What was kept of a stream in fragments is no use for one that is a single file.
+        FragmentStream.DeleteAll(work.Streams);
+        var formats = request.Formats.ToList();
+        var address = AddressesOf(request);
         string? PathOf(StreamFormat? f) => f is null ? null : Path.Combine(work.Streams, $"{f.Id}.{f.Ext}{PieceFile.Extension}");
         string? video = PathOf(request.Quality.Video), audio = PathOf(request.Quality.Audio);
 
-        if (request.Range is { } range)
+        try
         {
-            var parts = await Task.WhenAll(formats.Select(f => FindPartAsync(address(f.Id), f, range, ct)));
-            await FetchPartsAsync(formats.Select((f, i) => (PathOf(f)!, address(f.Id), parts[i])).ToList(), progress, ct);
-            progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-            try
+            if (range is not null)
             {
-                var cut = await CutAsync(new Fetched(video, audio, Ends: request.Info.Duration ?? range.End), range, request.Cut, work.FullName, ct);
-                fetched();
-                return cut;
+                var parts = await Task.WhenAll(formats.Select(f => FindPartAsync(address(f.Id), f, range, ct))).ConfigureAwait(false);
+                await FetchPartsAsync(formats.Select((f, i) => (PathOf(f)!, address(f.Id), parts[i])).ToList(), progress, ct).ConfigureAwait(false);
+                progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
+                try
+                {
+                    var cut = await CutAsync(new Fetched(video, audio, Ends: request.Info.Duration ?? range.End), range, request.Cut, work.FullName, ct).ConfigureAwait(false);
+                    fetched();
+                    return cut;
+                }
+                // The index didn't tell the truth. With the rest of the streams the section is there for certain.
+                catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex)) { work.Clear(); }
             }
-            // The index didn't tell the truth. With the rest of the streams the section is there for certain.
-            catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex)) { work.Clear(); }
-        }
 
-        await FetchPartsAsync(formats.Select(f => (PathOf(f)!, address(f.Id), ByteRange.All)).ToList(), progress, ct);
+            await FetchPartsAsync(formats.Select(f => (PathOf(f)!, address(f.Id), ByteRange.All)).ToList(), progress, ct).ConfigureAwait(false);
+        }
+        catch (StreamChangedException)
+        {
+            // What was fetched before belongs to another version of the video.
+            PieceFile.DeleteAll(work.Streams);
+            throw;
+        }
         fetched();
-        if (request.Range is null) return new Streams(video, audio, 0);
+        if (range is null) return new Streams(video, audio, 0);
         progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
-        return await CutAsync(new Fetched(video, audio), request.Range, request.Cut, work.FullName, ct);
+        return await CutAsync(new Fetched(video, audio), range, request.Cut, work.FullName, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Fetches streams that come as numbered fragments, many at once. Of a section, only the fragments
     /// that hold it are fetched.
     /// </summary>
-    async Task<Streams> FetchFragmentsAsync(DownloadRequest request, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    async Task<Streams> FetchFragmentsAsync(DownloadRequest request, TimeRange? range, WorkFolder work, Action fetched, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
-        var formats = Formats(request).ToList();
-        var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, request.Info.Url, formats.Select(f => f.Id), c));
+        // What was kept of a stream that is a single file is no use for one in fragments.
+        PieceFile.DeleteAll(work.Streams);
+        var formats = request.Formats.ToList();
+        var address = AddressesOf(request);
         var streams = new List<FragmentStream>();
         foreach (var f in formats)
-            streams.Add(await FragmentStream.OpenAsync(http, address(f.Id), Path.Combine(work.Streams, $"{f.Id}.{f.Ext}"), async (file, c) => CutPlanner.ParseSpan(await SpanAsync(file, c)), ct));
+        {
+            streams.Add(await FragmentStream.OpenAsync(http, address(f.Id), Path.Combine(work.Streams, $"{f.Id}.{f.Ext}"),
+                async (file, c) => CutPlanner.ParseSpan(await SpanAsync(file, c).ConfigureAwait(false)), ct).ConfigureAwait(false));
+        }
         try
         {
             // The streams are numbered alike, so the first of them, the picture if there is one, says which fragments are wanted.
             int first = 0, last = streams.Min(s => s.Last);
             double? begins = null, ends = null;
-            if (request.Range is { } range)
+            if (range is not null)
             {
                 // One after the other: in a short section both are the same fragment.
-                first = await streams[0].FindAsync(range.Start, ct);
-                last = Math.Min(await streams[0].FindAsync(range.End, ct), last);
-                begins = (await streams[0].SpanAsync(first, ct)).Start;
-                ends = (await streams[0].SpanAsync(last, ct)).End;
+                first = await streams[0].FindAsync(range.Start, ct).ConfigureAwait(false);
+                last = Math.Min(await streams[0].FindAsync(range.End, ct).ConfigureAwait(false), last);
+                begins = (await streams[0].SpanAsync(first, ct).ConfigureAwait(false)).Start;
+                ends = (await streams[0].SpanAsync(last, ct).ConfigureAwait(false)).End;
             }
             // Sound is cut to where the picture turns out to begin, and its fragments don't begin at quite the same times.
             var runs = streams.Select((s, i) => i == 0 ? (First: first, Last: last) : (First: Math.Max(0, first - 1), Last: Math.Min(s.Last, last + 1))).ToList();
@@ -211,16 +238,16 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
             var meter = new ProgressMeter(wanted.Count - missing.Count, wanted.Count, DownloadShare, progress, inSteps: true);
             await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = FragmentStream.Connections, CancellationToken = ct }, async (w, stop) =>
             {
-                await w.Stream.FetchAsync(w.Number, meter.Add, stop);
+                await w.Stream.FetchAsync(w.Number, meter.Add, stop).ConfigureAwait(false);
                 meter.Step();
-            });
+            }).ConfigureAwait(false);
 
-            if (request.Range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
+            if (range is not null) progress?.Report(new DownloadProgress(DownloadStage.Cutting, DownloadShare));
             var joined = formats.Select((f, i) => work.PathOf($"joined-{i}.{f.Ext}")).ToList();
-            for (int i = 0; i < streams.Count; i++) await streams[i].JoinAsync(runs[i].First, runs[i].Last, joined[i], ct);
+            for (int i = 0; i < streams.Count; i++) await streams[i].JoinAsync(runs[i].First, runs[i].Last, joined[i], ct).ConfigureAwait(false);
             string? video = request.Quality.Video is null ? null : joined[0], audio = request.Quality.Audio is null ? null : joined[^1];
-            var cut = request.Range is null ? new Streams(video, audio, 0)
-                : await CutAsync(new Fetched(video, audio, ends, begins), request.Range, request.Cut, work.FullName, ct);
+            var cut = range is null ? new Streams(video, audio, 0)
+                : await CutAsync(new Fetched(video, audio, ends, begins), range, request.Cut, work.FullName, ct).ConfigureAwait(false);
             fetched();
             return cut;
         }
@@ -238,12 +265,13 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         StreamAddress? address = null;
         for (int attempt = 1; attempt <= 2; attempt++)
         {
-            address = await source(address, ct);
+            // The second time with a new address: the first may have stopped working.
+            address = await source(address, ct).ConfigureAwait(false);
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
             limit.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
-                var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.PlaceProbeArgs(address, !format.HasVideo, range), ct: limit.Token);
+                var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.PlaceProbeArgs(address, !format.HasVideo, range), ct: limit.Token).ConfigureAwait(false);
                 if (probe.ExitCode == 0) return CutPlanner.ParsePlaces(probe.StdOut, range);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -256,10 +284,10 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         var files = new List<PieceFile>();
         try
         {
-            foreach (var s in streams) files.Add(await PieceFile.OpenAsync(http, s.Address, s.Path, ct));
+            foreach (var s in streams) files.Add(await PieceFile.OpenAsync(http, s.Address, s.Path, ct).ConfigureAwait(false));
             var counts = files.Select((f, i) => f.Count(streams[i].Part)).ToList();
             var meter = new ProgressMeter(counts.Sum(c => c.Done), counts.Sum(c => c.Total), DownloadShare, progress);
-            for (int i = 0; i < files.Count; i++) await files[i].FetchAsync(streams[i].Part, meter.Add, ct);
+            for (int i = 0; i < files.Count; i++) await files[i].FetchAsync(streams[i].Part, meter.Add, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -275,14 +303,14 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         [
             .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8", "--no-playlist",
             "--newline", "--progress", "--progress-template", ProgressLine.Template,
-            "-N", "4", "-f", string.Join(',', new[] { q.Video?.Id, q.Audio?.Id }.OfType<string>()),
+            "-N", "4", "-f", string.Join(',', request.Formats.Select(f => f.Id)),
             // The folder goes in separately: inside the name, a "%(" in it would be read as a placeholder.
             "-P", folder, "-o", "%(format_id)s.%(ext)s", request.Info.Url,
         ];
 
         long expected = (q.Video?.FileSize ?? 0) + (q.Audio?.FileSize ?? 0);
         // Streams that were finished before a pause aren't reported again.
-        long finishedFiles = Directory.GetFiles(folder).Where(f => !f.EndsWith(".part")).Sum(f => new FileInfo(f).Length);
+        long finishedFiles = Directory.GetFiles(folder).Where(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase)).Sum(f => new FileInfo(f).Length);
         long lastDownloaded = 0, lastTotal = 0;
         var result = await YtDlpRunner.RunAsync(tools, args, line =>
         {
@@ -294,7 +322,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
                 ? Math.Min(1, (finishedFiles + p.Downloaded) / (double)expected) * DownloadShare
                 : null;
             progress?.Report(new DownloadProgress(DownloadStage.Downloading, fraction, p.Speed, p.Eta));
-        }, ct);
+        }, ct).ConfigureAwait(false);
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 
@@ -310,8 +338,8 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
             bool exact = mode == CutMode.Exact;
             // An exact cut counts from where the file begins.
             var inFile = streams.Begins is double begins ? new TimeRange(range.Start - begins, range.End - begins) : range;
-            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, inFile) : CutPlanner.LosslessVideoArgs(video, cutVideo, range, seek), ct);
-            var span = await SpanAsync(cutVideo, ct);
+            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, inFile) : CutPlanner.LosslessVideoArgs(video, cutVideo, range, seek), ct).ConfigureAwait(false);
+            var span = await SpanAsync(cutVideo, ct).ConfigureAwait(false);
             // A lossless cut keeps the video's own times, so its "duration" is the time it ends at.
             if (streams.Ends is double ends) CutPlanner.CheckComplete(span, exact ? 0 : range.Start, Math.Min(range.End, ends) - (exact ? range.Start : 0));
             if (!exact) from = CutPlanner.ParseStartTime(span, range.Start);
@@ -319,56 +347,65 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         if (streams.Audio is { } audio)
         {
             cutAudio = Path.Combine(work, "cut-audio.mka");
-            await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, range.End, seek), ct);
-            if (streams.Ends is double ends) CutPlanner.CheckComplete(await SpanAsync(cutAudio, ct), 0, Math.Min(range.End, ends) - from);
+            await Ffmpeg(CutPlanner.AudioArgs(audio, cutAudio, from, range.End, seek), ct).ConfigureAwait(false);
+            if (streams.Ends is double ends) CutPlanner.CheckComplete(await SpanAsync(cutAudio, ct).ConfigureAwait(false), 0, Math.Min(range.End, ends) - from);
         }
         return new Streams(cutVideo, cutAudio, from);
     }
 
     async Task<string> SpanAsync(string file, CancellationToken ct)
     {
-        var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.SpanProbeArgs(file), ct: ct);
+        var probe = await ProcessRunner.RunAsync(tools.Ffprobe, CutPlanner.SpanProbeArgs(file), ct: ct).ConfigureAwait(false);
         return probe.ExitCode == 0 ? probe.StdOut : throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
     }
 
-    /// <summary>Makes an .srt in the work folder, timed to match the video. Returns a note instead of failing the download.</summary>
-    async Task<(string? File, string? Note)> FetchSubtitlesAsync(DownloadRequest request, double from, double to, string work, CancellationToken ct)
+    /// <summary>
+    /// Makes an .srt in the work folder, timed to match the video. Subtitles are never a reason to lose
+    /// a download, so what goes wrong comes back as a note.
+    /// </summary>
+    async Task<(string? File, string? Note)> FetchSubtitlesAsync(string url, SubtitleTrack track, double from, double to, string work, CancellationToken ct)
     {
-        var track = request.Subtitles!;
+        const int Attempts = 3;
         for (int attempt = 1; ; attempt++)
         {
             ProcessResult result;
-            try { result = await YtDlpRunner.RunAsync(tools, Subtitles.Args(tools, request.Info.Url, track, work), ct: ct); }
+            try { result = await YtDlpRunner.RunAsync(tools, Subtitles.Args(tools, url, track, work), ct: ct).ConfigureAwait(false); }
             catch (ToolException) { return (null, "subtitles couldn't be fetched"); }
             if (Directory.GetFiles(work, "subs.*json3").FirstOrDefault() is { } file)
             {
                 try
                 {
-                    var cues = Subtitles.Cut(Subtitles.Parse(await File.ReadAllTextAsync(file, ct)), from, to, track.Automatic);
+                    var cues = Subtitles.Cut(Subtitles.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)), from, to, track.Automatic);
                     if (cues.Count == 0) return (null, "no subtitles in this part");
                     var srt = Path.Combine(work, "finished.srt");
-                    await File.WriteAllTextAsync(srt, Subtitles.ToSrt(cues), new System.Text.UTF8Encoding(true), ct);
+                    await File.WriteAllTextAsync(srt, Subtitles.ToSrt(cues), new UTF8Encoding(true), ct).ConfigureAwait(false);
                     return (srt, null);
                 }
-                catch (System.Text.Json.JsonException)
+                catch (JsonException)
                 {
                     return (null, "subtitles couldn't be read");
                 }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    return (null, "subtitles couldn't be saved");
+                }
             }
-            bool tooMany = result.StdErr.Contains("429");
-            if (attempt == 3 || !tooMany) return (null, tooMany ? "YouTube refused the subtitles for now" : "subtitles couldn't be fetched");
+            bool tooMany = result.StdErr.Contains("429", StringComparison.Ordinal);
+            if (attempt == Attempts || !tooMany) return (null, tooMany ? "YouTube refused the subtitles for now" : "subtitles couldn't be fetched");
             // YouTube limits subtitle requests; a short wait is often enough.
-            await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
+            await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct).ConfigureAwait(false);
         }
     }
 
     async Task Ffmpeg(string[] args, CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, ct: ct);
+        var result = await ProcessRunner.RunAsync(tools.Ffmpeg, args, ct: ct).ConfigureAwait(false);
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 
+    /// <summary>Finds the finished file yt-dlp saved for a stream.</summary>
     static string Find(string directory, string baseName) =>
-        Directory.GetFiles(directory).FirstOrDefault(f => Path.GetFileNameWithoutExtension(f) == baseName && !f.EndsWith(".part") && !f.EndsWith(".ytdl"))
+        Directory.GetFiles(directory).FirstOrDefault(f => Path.GetFileNameWithoutExtension(f) == baseName
+            && !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".ytdl", StringComparison.OrdinalIgnoreCase))
         ?? throw new ToolException("The download finished but its file is missing.");
 }

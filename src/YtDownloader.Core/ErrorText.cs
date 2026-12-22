@@ -12,7 +12,7 @@ public static class ErrorText
     /// had better wait than go through all of them.
     /// </summary>
     public static bool HitsEveryVideo(Exception ex) =>
-        ex is DirectoryNotFoundException || IsDiskFull(ex) || (ex is ToolException && Find(ex.Message) != Cause.TheVideo);
+        ex is null ? throw new ArgumentNullException(nameof(ex)) : ex is DirectoryNotFoundException || IsDiskFull(ex) || (ex is ToolException && Find(ex.Message) != Cause.TheVideo);
 
     /// <summary>Windows words this error in its own language, so only the number tells.</summary>
     static bool IsDiskFull(Exception ex) => ex is IOException && (ex.HResult & 0xFFFF) is 0x70 or 0x27;
@@ -31,13 +31,18 @@ public static class ErrorText
     }
 
     /// <param name="signIn">The sign-in in use, if any: it decides what there is left to try.</param>
-    public static string Friendly(Exception ex, string? signIn = null) => IsDiskFull(ex) ? DiskFull : Friendly(ex.Message, signIn);
+    public static string Friendly(Exception ex, string? signIn = null)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        return IsDiskFull(ex) ? DiskFull : Friendly(ex.Message, signIn);
+    }
 
     const string DiskFull = "The disk is full. Make some room on it, then try again.";
 
     /// <param name="signIn">The sign-in in use, if any: it decides what there is left to try.</param>
     public static string Friendly(string message, string? signIn = null)
     {
+        ArgumentNullException.ThrowIfNull(message);
         var text = message.Trim();
         bool Has(string part) => text.Contains(part, StringComparison.OrdinalIgnoreCase);
         bool signedIn = !string.IsNullOrWhiteSpace(signIn);
@@ -75,6 +80,8 @@ public static class ErrorText
         if (colon is > 0 and <= 12 && !text[..colon].Contains(' ')) text = text[(colon + 2)..];
         int advice = text.IndexOf("Use --", StringComparison.Ordinal);
         if (advice > 0) text = text[..advice].Trim();
-        return text.Length > 220 ? text[..220] + "…" : text;
+        const int Longest = 220;
+        // Not through the middle of an emoji, which takes two characters.
+        return text.Length > Longest ? text[..(char.IsHighSurrogate(text[Longest - 1]) ? Longest - 1 : Longest)] + "…" : text;
     }
 }

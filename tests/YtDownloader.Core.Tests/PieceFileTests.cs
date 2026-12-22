@@ -120,6 +120,46 @@ public sealed class PieceFileTests : IDisposable
         Assert.Equal([0], _server.Asked);
     }
 
+    [Theory]
+    [InlineData("0\nabc\n")]
+    [InlineData("0\n999\n")]
+    [InlineData("1\n2\n")]
+    [InlineData("")]
+    public async Task A_damaged_list_of_finished_pieces_is_not_trusted(string list)
+    {
+        using (var file = await Open()) await file.FetchAsync(ByteRange.All, null, CancellationToken.None);
+        File.WriteAllText(FilePath + ".done", list);
+        _server.Asked.Clear();
+        using (var file = await Open()) Assert.Equal((Piece, Stream.Length), file.Count(ByteRange.All));
+        Assert.Equal([0], _server.Asked);
+    }
+
+    [Fact]
+    public async Task A_stream_that_changes_while_it_downloads_is_noticed()
+    {
+        using var file = await Open();
+        _server.Misbehave = (_, from) =>
+        {
+            long to = Math.Min(from + Piece, Stream.Length) - 1;
+            var answer = Server.Answer(from, to, (int)(to - from + 1));
+            answer.Content.Headers.ContentRange = new ContentRangeHeaderValue(from, to, Stream.Length + 1);
+            return answer;
+        };
+        await Assert.ThrowsAsync<StreamChangedException>(() => file.FetchAsync(ByteRange.All, null, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Refusals_between_broken_connections_still_come_to_an_end()
+    {
+        int asked = 0;
+        _server.Misbehave = (_, _) => Interlocked.Increment(ref asked) % 2 == 1
+            ? throw new HttpRequestException("reset")
+            : new HttpResponseMessage(HttpStatusCode.Forbidden);
+        var error = await Assert.ThrowsAsync<ToolException>(Open).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains("403", error.Message);
+        Assert.InRange(asked, 2, 6);
+    }
+
     [Fact]
     public async Task A_refused_address_is_renewed_once_for_all_connections()
     {

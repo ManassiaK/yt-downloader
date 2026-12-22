@@ -220,7 +220,7 @@ public sealed class QueueAndLabelTests : IDisposable
     public void The_cover_of_an_ogg_file_is_a_proper_picture_block()
     {
         byte[] jpeg = [0xFF, 0xD8, 1, 2, 3];
-        var line = FileLabels.For(Info()).ToFfmetadata(jpeg).Split('\n').Single(l => l.StartsWith("METADATA_BLOCK_PICTURE="));
+        var line = FileLabels.For(Info()).ToFfmetadata(jpeg).Split('\n').Single(l => l.StartsWith("METADATA_BLOCK_PICTURE=", StringComparison.Ordinal));
         var block = Convert.FromBase64String(line["METADATA_BLOCK_PICTURE=".Length..].Replace("\\=", "="));
         Assert.Equal(3, BinaryPrimitives.ReadInt32BigEndian(block));
         Assert.Equal(10, BinaryPrimitives.ReadInt32BigEndian(block.AsSpan(4)));

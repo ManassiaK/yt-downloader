@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace YtDownloader.Core;
 
 /// <summary>One row of the quality list: a video stream, an audio stream, or both.</summary>
@@ -26,6 +28,7 @@ public static class QualityCatalog
     /// <summary>Builds the quality list, best first, ending with a plays-everywhere row and audio only.</summary>
     public static IReadOnlyList<QualityOption> Build(MediaInfo info)
     {
+        ArgumentNullException.ThrowIfNull(info);
         var direct = info.Formats.Where(f => f.IsDirect).ToList();
         // "-sr" streams are copies that YouTube enlarged with AI, not a size the video was uploaded in.
         var videos = direct.Where(f => f.HasVideo && !f.HasAudio && f.Height is not null
@@ -70,12 +73,15 @@ public static class QualityCatalog
 
     /// <summary>Describes a row so that Resolve picks the same one when the video is read again.</summary>
     public static QualityPreference PreferenceFor(QualityOption option) =>
-        option.IsAudioOnly ? new(QualityKind.AudioOnly)
+        option is null ? throw new ArgumentNullException(nameof(option))
+        : option.IsAudioOnly ? new(QualityKind.AudioOnly)
         : option.IsCompatible ? new(QualityKind.Compatible)
         : new(QualityKind.MaxHeight, option.Video!.Lines ?? 0);
 
     public static QualityOption Resolve(IReadOnlyList<QualityOption> options, QualityPreference pref)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(pref);
         if (options.Count == 0) throw new ToolException("This video has no downloadable streams.");
         var videoRows = options.Where(o => !o.IsAudioOnly).ToList();
         QualityOption? pick = pref.Kind switch
@@ -98,7 +104,7 @@ public static class QualityCatalog
     static string Res(StreamFormat v)
     {
         int fps = (int)Math.Round(v.Fps ?? 0);
-        return $"{v.Lines}p{(fps > 30 ? fps.ToString() : "")}{(v.IsHdr ? " HDR" : "")}{(v.IsPremium ? " Premium" : "")}";
+        return string.Create(CultureInfo.InvariantCulture, $"{v.Lines}p{(fps > 30 ? fps.ToString(CultureInfo.InvariantCulture) : "")}{(v.IsHdr ? " HDR" : "")}{(v.IsPremium ? " Premium" : "")}");
     }
 
     static int CodecRank(StreamFormat f) => f.VideoCodecName switch { "AV1" => 3, "VP9" => 2, "HEVC" => 1, _ => 0 };

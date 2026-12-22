@@ -10,16 +10,30 @@ namespace YtDownloader.Core;
 public static class CutPlanner
 {
     /// <summary>
+    /// A section that reaches the listed end of the video is cut to the end of its streams instead.
+    /// The listed length is often in whole seconds, and the streams run a little past it.
+    /// </summary>
+    public static TimeRange ToTheEnd(TimeRange range, double? duration)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        return duration is double d && range.End >= d - 0.001 && range.End < TimeRange.OpenEnd ? range with { End = TimeRange.OpenEnd } : range;
+    }
+
+    /// <summary>
     /// Stream-copies video for the range, keeping the source's timestamps. A copy can only begin
     /// on a keyframe, so the result starts at or before the requested start; which keyframe the
     /// tool picks can't be predicted reliably, so the real start is read back afterwards.
     /// </summary>
     /// <param name="seek">False for a file that begins where the cut should: there is nothing to skip, and no index to find it by.</param>
-    public static string[] LosslessVideoArgs(string input, string output, TimeRange range, bool seek = true) =>
-    [
-        "-v", "error", "-y", .. seek ? new[] { "-ss", Timecode.ForTool(range.Start) } : [], "-copyts", "-i", input,
-        "-to", Timecode.ForTool(range.End), "-map", "0:v:0", "-c", "copy", output,
-    ];
+    public static string[] LosslessVideoArgs(string input, string output, TimeRange range, bool seek = true)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        return
+        [
+            "-v", "error", "-y", .. seek ? new[] { "-ss", Timecode.ForTool(range.Start) } : [], "-copyts", "-i", input,
+            "-to", Timecode.ForTool(range.End), "-map", "0:v:0", "-c", "copy", output,
+        ];
+    }
 
     /// <summary>ffprobe arguments that print the time a file starts at and its duration, as "start,duration".</summary>
     public static string[] SpanProbeArgs(string file) =>
@@ -52,12 +66,16 @@ public static class CutPlanner
     }
 
     /// <summary>Re-encodes video so it starts on the exact requested frame.</summary>
-    public static string[] ExactVideoArgs(string input, string output, TimeRange range) =>
-    [
-        "-v", "error", "-y", "-ss", Timecode.ForTool(range.Start), "-i", input,
-        "-t", Timecode.ForTool(range.Length), "-map", "0:v:0",
-        "-c:v", "libx264", "-crf", "16", "-preset", "medium", output,
-    ];
+    public static string[] ExactVideoArgs(string input, string output, TimeRange range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        return
+        [
+            "-v", "error", "-y", "-ss", Timecode.ForTool(range.Start), "-i", input,
+            "-t", Timecode.ForTool(range.Length), "-map", "0:v:0",
+            "-c:v", "libx264", "-crf", "16", "-preset", "medium", output,
+        ];
+    }
 
     /// <summary>
     /// Stream-copies audio from an exact time. The first seek is coarse and lands up to 30 seconds
@@ -81,6 +99,8 @@ public static class CutPlanner
     /// </summary>
     public static string[] PlaceProbeArgs(StreamAddress address, bool sound, TimeRange range)
     {
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentNullException.ThrowIfNull(range);
         double[] times = [Math.Max(0, range.Start - LeadIn(sound)), range.End + 10, range.End + 60];
         string[] headers = address.Headers.Count == 0 ? [] : ["-headers", string.Concat(address.Headers.Select(h => $"{h.Key}: {h.Value}\r\n"))];
         return
@@ -97,16 +117,18 @@ public static class CutPlanner
     /// </summary>
     public static ByteRange ParsePlaces(string ffprobeOutput, TimeRange range)
     {
+        ArgumentNullException.ThrowIfNull(ffprobeOutput);
+        ArgumentNullException.ThrowIfNull(range);
         const long Spare = 1 << 20;
-        var packets = new List<(double Time, long Place)>();
+        long before = 0, after = long.MaxValue - Spare;
         foreach (var line in ffprobeOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var parts = line.Split(',');
-            if (parts.Length >= 2 && double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var time)
-                && long.TryParse(parts[1], out var place)) packets.Add((time, place));
+            if (parts.Length < 2 || !double.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var time)
+                || !long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var place)) continue;
+            if (time <= range.Start) before = Math.Max(before, place);
+            if (time >= range.End) after = Math.Min(after, place);
         }
-        var before = packets.Where(p => p.Time <= range.Start).Select(p => p.Place).DefaultIfEmpty(0).Max();
-        var after = packets.Where(p => p.Time >= range.End).Select(p => p.Place).DefaultIfEmpty(long.MaxValue - Spare).Min();
         return new ByteRange(Math.Max(0, before - Spare), after + Spare);
     }
 }

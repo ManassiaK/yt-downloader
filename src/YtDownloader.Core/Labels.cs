@@ -10,6 +10,7 @@ public sealed record FileLabels(string Title, string? Channel, DateOnly? Publish
     /// <param name="from">The time in the video at which the saved file really starts, which can be a little before the section.</param>
     public static FileLabels For(MediaInfo info, TimeRange? range = null, double from = 0)
     {
+        ArgumentNullException.ThrowIfNull(info);
         if (range is null) return new(info.Title, info.Channel, info.Published, info.Url, info.Chapters);
         double end = Math.Min(range.End, info.Duration ?? range.End);
         var chapters = new List<Chapter>();
@@ -83,28 +84,32 @@ public sealed class Finisher(ToolPaths tools)
     /// <summary>Builds the file. Returns what is missing from it, or null: labels are never a reason to lose a download.</summary>
     public async Task<string?> RunAsync(IReadOnlyList<FinishInput> inputs, FileLabels labels, string? coverUrl, string work, string built, CancellationToken ct)
     {
-        var cover = coverUrl is null ? null : await FetchCoverAsync(coverUrl, work, ct);
-        if (cover is not null && await TryAsync(inputs, labels, cover, work, built, ct)) return null;
-        if (await TryAsync(inputs, labels, null, work, built, ct)) return coverUrl is null ? null : "the cover couldn't be added";
-        var plain = await ProcessRunner.RunAsync(tools.Ffmpeg, Args(inputs, null, null, built), ct: ct);
+        ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(labels);
+        var cover = coverUrl is null ? null : await FetchCoverAsync(coverUrl, work, ct).ConfigureAwait(false);
+        if (cover is not null && await TryAsync(inputs, labels, cover, work, built, ct).ConfigureAwait(false)) return null;
+        if (await TryAsync(inputs, labels, null, work, built, ct).ConfigureAwait(false)) return coverUrl is null ? null : "the cover couldn't be added";
+        var plain = await ProcessRunner.RunAsync(tools.Ffmpeg, Args(inputs, null, null, built), ct: ct).ConfigureAwait(false);
         if (plain.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(plain.StdErr));
         return "the title and cover couldn't be added";
     }
 
     async Task<bool> TryAsync(IReadOnlyList<FinishInput> inputs, FileLabels labels, string? cover, string work, string built, CancellationToken ct)
     {
-        var picture = cover is not null && IsOgg(built) ? await File.ReadAllBytesAsync(cover, ct) : null;
+        var picture = cover is not null && IsOgg(built) ? await File.ReadAllBytesAsync(cover, ct).ConfigureAwait(false) : null;
         var text = Path.Combine(work, "labels.txt");
-        await File.WriteAllTextAsync(text, labels.ToFfmetadata(picture), new UTF8Encoding(false), ct);
-        return (await ProcessRunner.RunAsync(tools.Ffmpeg, Args(inputs, text, cover, built), ct: ct)).ExitCode == 0;
+        await File.WriteAllTextAsync(text, labels.ToFfmetadata(picture), new UTF8Encoding(false), ct).ConfigureAwait(false);
+        return (await ProcessRunner.RunAsync(tools.Ffmpeg, Args(inputs, text, cover, built), ct: ct).ConfigureAwait(false)).ExitCode == 0;
     }
 
     static bool IsOgg(string file) => file.EndsWith(".opus", StringComparison.OrdinalIgnoreCase);
-    static bool IsMp4(string file) => Path.GetExtension(file).ToLowerInvariant() is ".mp4" or ".m4a";
+    static bool IsMp4(string file) =>
+        Path.GetExtension(file).Equals(".mp4", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(file).Equals(".m4a", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Builds the ffmpeg command. Every file type keeps its cover in its own way.</summary>
     public static string[] Args(IReadOnlyList<FinishInput> inputs, string? labels, string? cover, string output)
     {
+        ArgumentNullException.ThrowIfNull(inputs);
         var args = new List<string> { "-v", "error", "-y" };
         foreach (var input in inputs) args.AddRange(["-i", input.File]);
         if (labels is not null) args.AddRange(["-f", "ffmetadata", "-i", labels]);
@@ -133,7 +138,7 @@ public sealed class Finisher(ToolPaths tools)
         limit.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
-            var result = await ProcessRunner.RunAsync(tools.Ffmpeg, ["-v", "error", "-y", "-i", url, "-frames:v", "1", "-q:v", "2", file], ct: limit.Token);
+            var result = await ProcessRunner.RunAsync(tools.Ffmpeg, ["-v", "error", "-y", "-i", url, "-frames:v", "1", "-q:v", "2", file], ct: limit.Token).ConfigureAwait(false);
             return result.ExitCode == 0 && File.Exists(file) && new FileInfo(file).Length > 0 ? file : null;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)

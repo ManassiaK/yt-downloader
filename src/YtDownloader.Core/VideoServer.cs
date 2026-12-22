@@ -9,6 +9,8 @@ namespace YtDownloader.Core;
 static class VideoServer
 {
     const int Attempts = 6;
+    /// <summary>After this many refusals, new addresses won't help either.</summary>
+    const int Refusals = 3;
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
 
     /// <summary>Reads more of an answer into the buffer. Gives 0 at its end.</summary>
@@ -28,7 +30,8 @@ static class VideoServer
     public static async Task<T> AskAsync<T>(HttpClient http, AddressSource source, TimeSpan pause, Func<StreamAddress, HttpRequestMessage> ask,
         Func<HttpResponseMessage, Reader, Task<T?>> take, Action<int>? received, CancellationToken ct) where T : struct
     {
-        var address = await source(null, ct);
+        var address = await source(null, ct).ConfigureAwait(false);
+        int refusals = 0;
         for (int attempt = 1; ; attempt++)
         {
             int got = 0;
@@ -42,36 +45,37 @@ static class VideoServer
 
                 using var request = ask(address);
                 HttpResponseMessage response;
-                try { response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, quiet.Token); }
+                try { response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, quiet.Token).ConfigureAwait(false); }
                 catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
                 using (response)
                 {
                     if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new ToolException("HTTP Error 429: Too Many Requests");
                     Stream body;
-                    try { body = await response.Content.ReadAsStreamAsync(quiet.Token); }
+                    try { body = await response.Content.ReadAsStreamAsync(quiet.Token).ConfigureAwait(false); }
                     catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
                     async ValueTask<int> Read(Memory<byte> buffer)
                     {
                         int read;
-                        try { read = await body.ReadAsync(buffer, quiet.Token); }
+                        try { read = await body.ReadAsync(buffer, quiet.Token).ConfigureAwait(false); }
                         catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
                         got += read;
                         if (read > 0) received?.Invoke(read);
                         quiet.CancelAfter(Patience);
                         return read;
                     }
-                    if (await take(response, Read) is { } taken) return taken;
+                    if (await take(response, Read).ConfigureAwait(false) is { } taken) return taken;
                     refused = response.StatusCode;
                 }
             }
             catch (Broken) { }
             if (got > 0) received?.Invoke(-got);
-            // What two new addresses don't cure, more of them won't either.
-            if (attempt == (refused is null ? Attempts : 3))
+            if (refused is not null) refusals++;
+            // Counted apart, so that refusals after some broken connections still come to an end.
+            if (refusals == Refusals || attempt == Attempts)
                 throw refused is null ? new ConnectionLostException() : new ToolException($"YouTube refused to send the video (HTTP {(int)refused}).");
-            await Task.Delay(pause * attempt, ct);
+            await Task.Delay(pause * attempt, ct).ConfigureAwait(false);
             // A server that keeps failing may work under another address. Without any connection, asking for one says so.
-            if (refused is not null || attempt >= 3) address = await source(address, ct);
+            if (refused is not null || attempt >= Refusals) address = await source(address, ct).ConfigureAwait(false);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using YtDownloader.Core;
@@ -36,7 +37,7 @@ public sealed class FragmentStreamTests : IDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            int number = int.Parse(request.RequestUri!.Query.Split("sq=")[1]);
+            int number = int.Parse(request.RequestUri!.Query.Split("sq=")[1], CultureInfo.InvariantCulture);
             Asked.Enqueue(number);
             return Task.FromResult(Misbehave(request, number) ?? Answer(number));
         }
@@ -44,8 +45,8 @@ public sealed class FragmentStreamTests : IDisposable
         public static HttpResponseMessage Answer(int number, string? text = null)
         {
             var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text ?? Text(number)) };
-            response.Headers.Add("X-Head-Seqnum", (Count - 1).ToString());
-            response.Headers.Add("X-Head-Time-Millis", ((int)(Times(Count - 1).Start * 1000)).ToString());
+            response.Headers.Add("X-Head-Seqnum", (Count - 1).ToString(CultureInfo.InvariantCulture));
+            response.Headers.Add("X-Head-Time-Millis", ((int)(Times(Count - 1).Start * 1000)).ToString(CultureInfo.InvariantCulture));
             return response;
         }
     }
@@ -53,7 +54,7 @@ public sealed class FragmentStreamTests : IDisposable
     string Prefix => Path.Combine(_dir, "400.mp4");
 
     static Task<(double Start, double End)> SpanOf(string file, CancellationToken ct) =>
-        Task.FromResult(Times(int.Parse(File.ReadAllText(file).Split(' ', ';')[1])));
+        Task.FromResult(Times(int.Parse(File.ReadAllText(file).Split(' ', ';')[1], CultureInfo.InvariantCulture)));
 
     Task<FragmentStream> Open(Func<string, CancellationToken, Task<(double Start, double End)>>? spanOf = null) => FragmentStream.OpenAsync(_http,
         StreamSources.Renewing(_ => Task.FromResult(new Dictionary<string, StreamAddress> { ["400"] = new($"https://video.example/play?v={_renewed++}", new Dictionary<string, string>()) }))("400"),

@@ -1,0 +1,34 @@
+root = true
+
+[*]
+charset = utf-8
+indent_style = space
+end_of_line = crlf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{csproj,props,xaml,xml,slnx,json,yml}]
+indent_size = 2
+
+[*.xaml]
+indent_size = 4
+
+[*.cs]
+indent_size = 4
+file_header_template = unset
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_style_qualification_for_field = false:warning
+dotnet_style_qualification_for_property = false:warning
+dotnet_style_qualification_for_method = false:warning
+
+# FragmentStream and PieceFile name what they are; neither is a System.IO.Stream.
+dotnet_diagnostic.CA1711.severity = none
+
+# The engine is a library: its awaits don't come back to the window's thread.
+[src/YtDownloader.Core/**.cs]
+dotnet_diagnostic.CA2007.severity = warning
+
+# Test names are sentences.
+[tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA2007.severity = none

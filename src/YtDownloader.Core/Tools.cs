@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
 
@@ -34,7 +35,10 @@ public sealed record ProcessResult(int ExitCode, string StdOut, string StdErr);
 
 public static class ProcessRunner
 {
-    /// <summary>Runs a program to completion. Cancelling kills it and anything it started.</summary>
+    /// <summary>How long a program that was told to end may take before its files are expected to be free.</summary>
+    static readonly TimeSpan EndingTime = TimeSpan.FromSeconds(5);
+
+    /// <summary>Runs a program to completion. Cancelling ends it and anything it started, and waits for them to be gone.</summary>
     public static async Task<ProcessResult> RunAsync(
         string fileName,
         IEnumerable<string> args,
@@ -42,6 +46,8 @@ public static class ProcessRunner
         Action<string>? onStdErrLine = null,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(args);
+        ct.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo(fileName)
         {
             RedirectStandardOutput = true,
@@ -73,7 +79,7 @@ public static class ProcessRunner
         {
             process.Start();
         }
-        catch (System.ComponentModel.Win32Exception)
+        catch (Win32Exception)
         {
             throw new ToolException($"Couldn't start {Path.GetFileName(fileName)}. Check that it's installed.");
         }
@@ -83,13 +89,17 @@ public static class ProcessRunner
 
         try
         {
-            await process.WaitForExitAsync(ct);
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             // It may have ended by itself just now, or part of it may refuse to; either way this is a cancel.
             try { process.Kill(entireProcessTree: true); }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException or NotSupportedException) { }
+            catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or AggregateException or NotSupportedException) { }
+            // Whoever comes next, such as a cleanup of its folder, needs its files to be free.
+            using var ending = new CancellationTokenSource(EndingTime);
+            try { await process.WaitForExitAsync(ending.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
             throw;
         }
         return new ProcessResult(process.ExitCode, stdout.ToString(), stderr.ToString());
@@ -98,6 +108,7 @@ public static class ProcessRunner
     /// <summary>The last meaningful line of a tool's error output, for showing to the user.</summary>
     public static string LastErrorLine(string stderr)
     {
+        ArgumentNullException.ThrowIfNull(stderr);
         var lines = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var error = lines.LastOrDefault(l => l.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)) ?? lines.LastOrDefault();
         return error ?? "The tool failed without a message.";

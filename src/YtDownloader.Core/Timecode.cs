@@ -17,7 +17,7 @@ public static class Timecode
             bool last = i == parts.Length - 1;
             var style = last ? NumberStyles.AllowDecimalPoint : NumberStyles.None;
             if (!double.TryParse(parts[i], style, CultureInfo.InvariantCulture, out var value)) return false;
-            if (i > 0 && value >= 60) return false;
+            if ((i > 0 && value >= 60) || !double.IsFinite(value)) return false;
             total = total * 60 + value;
         }
         seconds = total;
@@ -27,8 +27,8 @@ public static class Timecode
     /// <summary>Formats seconds as h:mm:ss.</summary>
     public static string Format(double seconds)
     {
-        var t = (long)Math.Floor(Math.Max(0, seconds));
-        return $"{t / 3600}:{t % 3600 / 60:00}:{t % 60:00}";
+        var t = double.IsFinite(seconds) ? (long)Math.Floor(Math.Clamp(seconds, 0, TimeRange.OpenEnd * 100)) : 0;
+        return string.Create(CultureInfo.InvariantCulture, $"{t / 3600}:{t % 3600 / 60:00}:{t % 60:00}");
     }
 
     /// <summary>Invariant seconds with microsecond precision, for ffmpeg and ffprobe arguments.</summary>

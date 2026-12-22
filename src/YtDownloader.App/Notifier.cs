@@ -33,7 +33,8 @@ sealed class Notifier : IDisposable
     public void Show(string heading, string text)
     {
         if (_window.IsActive || _handle == IntPtr.Zero) return;
-        if (_large == IntPtr.Zero) ExtractIconExW(Environment.ProcessPath ?? "", 0, out _large, out _small, 1);
+        // Without an icon the notification still shows, with a plain one.
+        if (_large == IntPtr.Zero) _ = ExtractIconExW(Environment.ProcessPath ?? "", 0, out _large, out _small, 1);
         var data = Data(HasMessage | HasIcon | HasTip | HasInfo);
         data.Icon = _small;
         data.Tip = Fit($"YT Downloader: {heading}", 127);
@@ -48,21 +49,21 @@ sealed class Notifier : IDisposable
     {
         if (!_shown) return;
         var data = Data(0);
-        Shell_NotifyIconW(Delete, ref data);
+        _ = Shell_NotifyIconW(Delete, ref data);
         _shown = false;
     }
 
     public void Dispose()
     {
         Remove();
-        if (_large != IntPtr.Zero) DestroyIcon(_large);
-        if (_small != IntPtr.Zero) DestroyIcon(_small);
+        if (_large != IntPtr.Zero) _ = DestroyIcon(_large);
+        if (_small != IntPtr.Zero) _ = DestroyIcon(_small);
         _large = _small = IntPtr.Zero;
     }
 
     IntPtr OnMessage(IntPtr handle, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (message == Message && ((int)lParam & 0xFFFF) is LeftClick or BalloonClick)
+        if (message == Message && (lParam.ToInt64() & 0xFFFF) is LeftClick or BalloonClick)
         {
             handled = true;
             if (_window.WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(_window);
@@ -96,7 +97,12 @@ sealed class Notifier : IDisposable
         public IntPtr BalloonIcon;
     }
 
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(int message, ref NotifyIconData data);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern uint ExtractIconExW(string file, int index, out IntPtr large, out IntPtr small, uint count);
-    [DllImport("user32.dll")] static extern bool DestroyIcon(IntPtr icon);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool Shell_NotifyIconW(int message, ref NotifyIconData data);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern uint ExtractIconExW(string file, int index, out IntPtr large, out IntPtr small, uint count);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool DestroyIcon(IntPtr icon);
 }

@@ -14,7 +14,7 @@ public sealed record SavedDownload(
 /// <summary>Keeps unfinished and failed downloads in a file between runs of the app.</summary>
 public static class QueueStore
 {
-    public static string DefaultPath => Path.Combine(Path.GetDirectoryName(AppSettings.DefaultPath)!, "queue.json");
+    public static string DefaultPath => Path.Combine(AppSettings.DataDirectory, "queue.json");
 
     public static IReadOnlyList<SavedDownload> Load(string? path = null)
     {
@@ -34,6 +34,7 @@ public static class QueueStore
 
     public static void Save(IEnumerable<SavedDownload> items, string? path = null)
     {
+        ArgumentNullException.ThrowIfNull(items);
         try
         {
             path ??= DefaultPath;
@@ -43,11 +44,7 @@ public static class QueueStore
                 if (File.Exists(path)) File.Delete(path);
                 return;
             }
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            // Written beside the old file first, so a crash midway can't lose the queue.
-            var temp = path + ".new";
-            File.WriteAllText(temp, JsonSerializer.Serialize(list));
-            File.Move(temp, path, overwrite: true);
+            SafeFile.Write(path, JsonSerializer.Serialize(list));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
