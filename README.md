@@ -5,7 +5,7 @@ A Windows program that downloads all of a YouTube video or livestream, or only a
 - Streams are fetched over many connections at once, and of a section only the part of the video that holds it. That also goes for a live stream that has just ended, which YouTube serves in thousands of small fragments for some hours.
 - Recording a live stream from its start fetches what already aired the same way, many times faster than it aired, and then goes on with what airs.
 - Downloads go into a queue that can be paused and resumed, also after closing the app. A failed download can be retried in the same way, and continues from what it already has.
-- Long playlists are downloaded with a short wait between videos, so that YouTube doesn't block them. If it does, or the connection drops or the disk is full, the queue pauses itself instead of failing every video.
+- Up to five videos are downloaded at once. YouTube is asked about the videos of a long playlist with short waits in between, so that it doesn't block them. If it does, or the connection drops or the disk is full, the queue pauses itself instead of failing every video.
 - Saved files carry the video's title, channel, date, link, chapters and cover image.
 - A Windows notification says when the queue is finished, unless the window is in use.
 - The window is light or dark, as Windows is, or the other one if you choose it with the button at the top.

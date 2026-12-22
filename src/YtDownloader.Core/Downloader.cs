@@ -63,6 +63,9 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
 {
     const double DownloadShare = DownloadProgress.DownloadShare;
 
+    /// <summary>One picture is re-encoded at a time: that takes the whole processor and a lot of memory.</summary>
+    static readonly SemaphoreSlim Reencoding = new(1, 1);
+
     /// <summary>How long to wait after a first failure, when not as long as usual.</summary>
     internal TimeSpan? Pause { get; init; }
 
@@ -366,7 +369,8 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
             bool exact = mode == CutMode.Exact;
             // An exact cut counts from where the file begins.
             var inFile = streams.Begins is double begins ? new TimeRange(range.Start - begins, range.End - begins) : range;
-            await Ffmpeg(exact ? CutPlanner.ExactVideoArgs(video, cutVideo, inFile) : CutPlanner.LosslessVideoArgs(video, cutVideo, range, seek), ct).ConfigureAwait(false);
+            if (exact) await EncodeAsync(CutPlanner.ExactVideoArgs(video, cutVideo, inFile), ct).ConfigureAwait(false);
+            else await Ffmpeg(CutPlanner.LosslessVideoArgs(video, cutVideo, range, seek), ct).ConfigureAwait(false);
             var span = await SpanAsync(cutVideo, ct).ConfigureAwait(false);
             // A lossless cut keeps the video's own times, so its "duration" is the time it ends at.
             if (streams.Ends is double ends) CutPlanner.CheckComplete(span, exact ? 0 : range.Start, Math.Min(range.End, ends) - (exact ? range.Start : 0));
@@ -434,6 +438,13 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         {
             return (null, "subtitles couldn't be saved");
         }
+    }
+
+    async Task EncodeAsync(string[] args, CancellationToken ct)
+    {
+        await Reencoding.WaitAsync(ct).ConfigureAwait(false);
+        try { await Ffmpeg(args, ct).ConfigureAwait(false); }
+        finally { Reencoding.Release(); }
     }
 
     async Task Ffmpeg(string[] args, CancellationToken ct)

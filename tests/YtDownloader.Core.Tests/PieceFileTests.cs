@@ -280,4 +280,39 @@ public sealed class PieceFileTests : IDisposable
         Assert.Throws<ToolException>(() => CutPlanner.CheckComplete("N/A,N/A", 710, 2520));
         Assert.Throws<ToolException>(() => CutPlanner.CheckComplete("", 0, 30));
     }
+    /// <summary>Says that every file has twenty pieces, sends the first, and never answers for the others.</summary>
+    sealed class Silent : HttpMessageHandler
+    {
+        int _waiting;
+        public int Waiting => Volatile.Read(ref _waiting);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Headers.Range!.Ranges.Single().From != 0)
+            {
+                Interlocked.Increment(ref _waiting);
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            var response = new HttpResponseMessage(HttpStatusCode.PartialContent) { Content = new ByteArrayContent(new byte[PieceFile.PieceSize]) };
+            response.Content.Headers.ContentRange = new ContentRangeHeaderValue(0, PieceFile.PieceSize - 1, PieceFile.PieceSize * 20L);
+            return response;
+        }
+    }
+
+    [Fact]
+    public async Task Several_downloads_share_the_connections_of_one()
+    {
+        var server = new Silent();
+        using var http = new HttpClient(server);
+        using var stop = new CancellationTokenSource();
+        var files = await Task.WhenAll(Enumerable.Range(0, 2).Select(i => PieceFile.OpenAsync(http, Source(), $"{FilePath}.{i}", CancellationToken.None, TimeSpan.Zero)));
+        var downloads = files.Select(f => f.FetchAsync(ByteRange.All, null, stop.Token)).ToList();
+        Assert.True(SpinWait.SpinUntil(() => server.Waiting == 16, TimeSpan.FromSeconds(30)));
+        await Task.Delay(100);
+        Assert.Equal(16, server.Waiting);
+
+        await stop.CancelAsync();
+        foreach (var download in downloads) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
+        foreach (var file in files) file.Dispose();
+    }
 }

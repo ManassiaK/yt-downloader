@@ -13,7 +13,8 @@ namespace YtDownloader.Core;
 /// connections there are.
 ///
 /// Measured: YouTube sends one connection 11 to 14 MB/s of a video that few people watch, and 16
-/// together 50 or more. It slows any request for over 10 MB down to about playback speed.
+/// together 50 or more. It slows any request for over 10 MB down to about playback speed. Five videos
+/// at once took no longer with these 16 between them than with 32 or 80, so all downloads share them.
 /// </summary>
 public sealed class PieceFile : IDisposable
 {
@@ -24,6 +25,8 @@ public sealed class PieceFile : IDisposable
     /// <summary>The list is written under this name first, so that a crash can't leave half a list.</summary>
     const string NewListExtension = ".done.new";
     const int Connections = 16;
+    /// <summary>The connections that are free, for all downloads together.</summary>
+    static readonly SemaphoreSlim Free = new(Connections, Connections);
     const int BufferSize = 256 << 10;
 
     readonly HttpClient _http;
@@ -129,7 +132,12 @@ public sealed class PieceFile : IDisposable
     {
         var missing = parts.SelectMany(p => p.File.Missing(p.Part).Select(piece => (p.File, Piece: piece))).ToList();
         return Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = Connections, CancellationToken = ct },
-            async (m, stop) => await m.File.FetchPieceAsync(m.Piece, received, stop).ConfigureAwait(false));
+            async (m, stop) =>
+            {
+                await Free.WaitAsync(stop).ConfigureAwait(false);
+                try { await m.File.FetchPieceAsync(m.Piece, received, stop).ConfigureAwait(false); }
+                finally { Free.Release(); }
+            });
     }
 
     List<int> Missing(ByteRange part)

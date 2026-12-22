@@ -36,16 +36,18 @@ public partial class MainWindow : Window
     readonly ObservableCollection<QualityRow> _qualities = [];
     readonly ObservableCollection<PlaylistRow> _rows = [];
     readonly ObservableCollection<QueueItem> _queue = [];
-    bool _queueRunning;
+    /// <summary>How many of the queue's items are being downloaded.</summary>
+    int _running;
+    /// <summary>The one among them that waits until YouTube may be asked about its video.</summary>
+    QueueItem? _waitsForTurn;
+    QueueSummary _summary = new();
     /// <summary>True from Pause until Resume. Nothing in the queue starts meanwhile.</summary>
     bool _paused;
     /// <summary>True while the message at the top says that the queue is paused, so that it goes when the pause ends.</summary>
     bool _saysPaused;
     readonly Notifier _notifier;
-    /// <summary>The pause before each playlist video. Without it YouTube can block a long playlist partway.</summary>
-    static readonly TimeSpan Gap = TimeSpan.FromSeconds(8);
-    /// <summary>When the queue's last download ended, or null before the first.</summary>
-    DateTime? _lastEnded;
+    /// <summary>Without this YouTube can block a long playlist partway.</summary>
+    readonly LookUpPace _lookUps = LookUpPace.ForYouTube();
 
     MediaInfo? _video;
     PlaylistInfo? _playlist;
@@ -200,20 +202,20 @@ public partial class MainWindow : Window
             Cancel_Click(this, new RoutedEventArgs());
             return;
         }
-        if (_queueRunning && _closeWhenStopped)
+        if (_running > 0 && _closeWhenStopped)
         {
             e.Cancel = true;
             return;
         }
-        if (_queueRunning)
+        if (_running > 0)
         {
             bool close = new ConfirmWindow("Close while downloading?", "Downloads are still running. They continue the next time you open the app.", "Close anyway", "Keep open") { Owner = this }.ShowDialog() == true;
             // The queue may have finished while the question was open.
-            if (!close || _queueRunning)
+            if (!close || _running > 0)
             {
                 e.Cancel = true;
                 if (!close) return;
-                // Close once the running download has stopped, keeping what it has for next time.
+                // Close once the running downloads have stopped, keeping what they have for next time.
                 _closeWhenStopped = true;
                 StopRunning(keep: true);
                 return;

@@ -66,6 +66,7 @@ public partial class MainWindow
         StatusText.Text = "";
         try
         {
+            _lookUps.Count();
             var result = await _client.ProbeAsync(url, wholePlaylist, ct: _cts!.Token);
             if (result.Playlist is { } playlist) ShowPlaylist(playlist);
             else ShowVideo(result.Video!, offerPlaylist: !wholePlaylist && url.Contains("list=", StringComparison.Ordinal));
@@ -274,7 +275,7 @@ public partial class MainWindow
                 DownloadButton.Content = "Record";
                 Ui.SetIcon(DownloadButton, Ui.Icon("Record"));
                 // A recording and the queue don't run at the same time.
-                DownloadButton.IsEnabled = !_busy && !_queueRunning && _recorder is not null;
+                DownloadButton.IsEnabled = !_busy && _running == 0 && _recorder is not null;
                 return;
             }
             DownloadButton.Content = _sections.Count switch

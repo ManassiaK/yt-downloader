@@ -57,7 +57,7 @@ public partial class MainWindow
             Progress.IsIndeterminate = false;
             SetBusy(false);
             if (_closeWhenStopped) Close();
-            else _ = RunQueueAsync(); // Anything resumed or retried during the recording was waiting for this.
+            else RunQueue(); // Anything resumed or retried during the recording was waiting for this.
         }
     }
 
@@ -88,7 +88,7 @@ public partial class MainWindow
 
     void UpdateLiveHint() => LiveHint.Text = LiveSectionRadio.IsChecked == true
         ? "The part goes into the queue like any other download. It may start and end a few seconds wide, and nothing is re-encoded."
-        : _queueRunning
+        : _running > 0
             ? "Recording has to wait until the queue is finished. To record now, press Pause in the queue first."
             : "Recording runs until you press Stop and save, or until the stream ends. It is saved as an MKV file without re-encoding.";
 

@@ -20,6 +20,7 @@ In `src/YtDownloader.Core`:
 
 - `Downloader` runs a download: addresses, fetching, cutting, labels, saving. When YouTube refuses a stream before anything worth keeping came in, yt-dlp gets to try.
 - `PieceFile` fetches a stream that is one file. `FragmentStream` fetches one that comes in numbered fragments (live, or ended some hours ago). Both ask through `VideoServer`, which handles retries, refusals and new addresses.
+- The queue (`MainWindow.Queue.cs` in the app) runs up to five downloads at once, which share the connections in `PieceFile`. `LookUpPace` decides when the next video may be looked up.
 - `LiveRecorder` records: from now on with yt-dlp, from the start with `LiveCatchUp`. `LiveSectionDownloader` (`LiveSection.cs`) saves a part that aired.
 - `CutPlanner` builds the ffmpeg and ffprobe commands for cuts, `Finisher` (`Labels.cs`) the one that joins and labels, and that makes an MP3.
 - `ErrorText.HitsEveryVideo` decides whether an error pauses the whole queue. Such an error must never lead to another try.
@@ -40,7 +41,7 @@ What it looks like is in `src/YtDownloader.App/Look`:
 ## Rules that are easy to break
 
 - Never call YouTube from a test. Real runs by hand must be few: they can get this PC's connection blocked.
-- The connection counts, pace and waits in `FragmentStream` and `VideoServer` were measured against YouTube, and the comments there say how. Don't raise them without measuring again.
+- The connection counts, pace and waits in `PieceFile`, `FragmentStream`, `VideoServer` and `LookUpPace` were measured against YouTube, and the comments there say how. Don't raise them without measuring again.
 - New stream addresses are refused for some seconds, until yt-dlp's `available_at`. `StreamSources.Renewing` waits for that.
 - WebM fragments don't say how long they are, so their times are read from their packets.
 - Files have CRLF line endings. Scripted edits have to keep them.

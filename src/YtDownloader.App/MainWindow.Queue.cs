@@ -12,120 +12,166 @@ public partial class MainWindow
     {
         foreach (var item in items) _queue.Add(item);
         UpdateQueueHeader();
-        _ = RunQueueAsync();
+        RunQueue();
     }
 
-    /// <summary>Works through waiting items one at a time until none are left.</summary>
-    async Task RunQueueAsync()
+    /// <summary>
+    /// How many videos are downloaded at once. Measured with five: 13 seconds together, and 31 one after
+    /// the other without any pauses. Mostly that is because the others go on while one is looked up.
+    /// </summary>
+    const int AtOnce = 5;
+
+    /// <summary>True for a video that YouTube has to be asked about before it can be downloaded.</summary>
+    static bool NeedsLookUp(QueueItem item) => item.Request is null && item.Job.Aired is null;
+
+    /// <summary>Starts waiting items until enough of them are running or none are left.</summary>
+    void RunQueue()
     {
-        if (_queueRunning || _recording || _client is null || _downloader is null) return;
-        _queueRunning = true;
-        UpdateDownloadButton();
-        var summary = new QueueSummary();
+        if (_recording || _client is null || _downloader is null) return;
+        // While one waits for its turn to be looked up, others that need that too stay in line behind it.
+        while (_running < AtOnce && !_paused && !_closeWhenStopped
+            && _queue.FirstOrDefault(i => i.State == QueueState.Waiting && (_waitsForTurn is null || !NeedsLookUp(i))) is { } item)
+        {
+            if (_running++ == 0)
+            {
+                _summary = new();
+                UpdateDownloadButton();
+            }
+            _ = RunAsync(item);
+        }
+    }
+
+    /// <summary>Downloads one item. Whatever happens to it, the next one starts after it.</summary>
+    async Task RunAsync(QueueItem item)
+    {
+        item.Cts = new CancellationTokenSource();
+        var token = item.Cts.Token;
+        item.Set(QueueState.Running, "Starting…");
+        UpdateQueueHeader();
+        QueueList.ScrollIntoView(item);
+        // Where there isn't room for all that are running, the first of them matters most.
+        QueueList.ScrollIntoView(_queue.First(i => i.State == QueueState.Running));
+        var progress = new Progress<DownloadProgress>(p =>
+        {
+            if (item.State != QueueState.Running || token.IsCancellationRequested) return;
+            // How far these are isn't known, so their fraction would stand still.
+            item.Report(p.Stage is DownloadStage.Cutting or DownloadStage.Converting ? null : p.Fraction, Describe(p));
+        });
         try
         {
-            while (!_paused && !_closeWhenStopped && _queue.FirstOrDefault(i => i.State == QueueState.Waiting) is { } item)
+            var job = item.Job;
+            string? note = null;
+            // A video that was loaded in the window has been read already, so it can start at once.
+            if (NeedsLookUp(item)) await TakeTurnAsync(item, token);
+            if (job.Subtitles is not null) _lookUps.Count(); // These are asked for apart from the video.
+            if (job.Aired is { } aired)
             {
-                item.Cts = new CancellationTokenSource();
-                var token = item.Cts.Token;
-                item.Set(QueueState.Running, "Starting…");
-                UpdateQueueHeader();
-                QueueList.ScrollIntoView(item);
-                var progress = new Progress<DownloadProgress>(p =>
-                {
-                    if (item.State != QueueState.Running || token.IsCancellationRequested) return;
-                    // How far these are isn't known, so their fraction would stand still.
-                    item.Report(p.Stage is DownloadStage.Cutting or DownloadStage.Converting ? null : p.Fraction, Describe(p));
-                });
-                try
-                {
-                    var job = item.Job;
-                    string? note = null;
-                    // A video that was loaded in the window has been read already, so it can start at once.
-                    if (item.Request is null && job.Aired is null && _lastEnded + Gap - DateTime.UtcNow is { } wait && wait > TimeSpan.Zero)
-                    {
-                        item.Set(QueueState.Running, "Starting in a few seconds…");
-                        await Task.Delay(wait < Gap ? wait : Gap, token);
-                    }
-                    if (job.Aired is { } aired)
-                    {
-                        var result = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
-                            .RunAsync(job.Url, job.Title, job.Quality, aired, job.Folder, progress, token);
-                        item.OutputPath = result.Path;
-                        note = result.Note;
-                    }
-                    else
-                    {
-                        var request = item.Request;
-                        if (request is null)
-                        {
-                            item.Set(QueueState.Running, "Reading…");
-                            var probe = await _client.ProbeAsync(job.Url, ct: token);
-                            (request, note) = DownloadRequest.From(job, probe.Video ?? throw new ToolException("This link isn't a single video."));
-                        }
-                        var result = await _downloader.RunAsync(request, progress, item.Partial, token);
-                        item.OutputPath = result.Path;
-                        note ??= result.Note;
-                    }
-                    item.Set(QueueState.Done, note is null ? "Done" : $"Done, but {note}");
-                    summary.Saved(item.Title);
-                    _lastFile = item.OutputPath;
-                    StatusText.Text = $"Saved {Path.GetFileName(item.OutputPath)}";
-                    ShowButton.Visibility = Visibility.Visible;
-                }
-                catch (Exception) when (token.IsCancellationRequested && item.Partial.KeepWhenStopped)
-                {
-                    // Resume may have been pressed while the download was still stopping.
-                    if (!_paused) item.Set(QueueState.Waiting, "Waiting");
-                    else item.Set(QueueState.Paused, item.Partial.Folder is not null && item.Fraction is double f ? $"Paused at {f * 100:0}%" : "Paused");
-                }
-                catch (Exception) when (token.IsCancellationRequested)
-                {
-                    item.DiscardPartial(); // There is one when Cancel was pressed while it was still pausing.
-                    item.Set(QueueState.Cancelled, "Cancelled");
-                }
-                catch (Exception ex) when (ErrorText.HitsEveryVideo(ex) && _queue.Any(i => i.State == QueueState.Waiting))
-                {
-                    // The rest would fail the same way, so all of it waits until the cause is gone.
-                    var why = Explain(ex);
-                    _paused = true;
-                    item.Set(QueueState.Paused, why);
-                    ShowMessage($"The queue is paused. {why.Replace("try again", "press Resume")}", error: true, saysPaused: true);
-                    _notifier.Show("Downloads paused", why);
-                }
-                catch (Exception ex)
-                {
-                    // Whatever went wrong, only this download fails; the rest of the queue goes on.
-                    item.Set(QueueState.Failed, Explain(ex));
-                    summary.Failed(item.Title, item.Status);
-                }
-                finally
-                {
-                    item.Cts.Dispose();
-                    item.Cts = null;
-                    item.Partial.KeepWhenStopped = false;
-                    _lastEnded = DateTime.UtcNow;
-                    UpdateQueueHeader();
-                }
+                var result = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
+                    .RunAsync(job.Url, job.Title, job.Quality, aired, job.Folder, progress, token);
+                item.OutputPath = result.Path;
+                note = result.Note;
             }
-            if (!_paused && !_closeWhenStopped && summary.Describe() is { } done) _notifier.Show(done.Heading, done.Text);
+            else
+            {
+                var request = item.Request;
+                if (request is null)
+                {
+                    item.Set(QueueState.Running, "Reading…");
+                    var probe = await _client!.ProbeAsync(job.Url, ct: token);
+                    (request, note) = DownloadRequest.From(job, probe.Video ?? throw new ToolException("This link isn't a single video."));
+                    // After a pause it needn't be looked up again, unless there was something to say about it.
+                    if (note is null) item.Request = request;
+                }
+                var result = await _downloader!.RunAsync(request, progress, item.Partial, token);
+                item.OutputPath = result.Path;
+                note ??= result.Note;
+            }
+            item.Set(QueueState.Done, note is null ? "Done" : $"Done, but {note}");
+            _summary.Saved(item.Title);
+            _lastFile = item.OutputPath;
+            StatusText.Text = $"Saved {Path.GetFileName(item.OutputPath)}";
+            ShowButton.Visibility = Visibility.Visible;
+        }
+        catch (Exception) when (token.IsCancellationRequested && item.Partial.KeepWhenStopped)
+        {
+            // Resume may have been pressed while the download was still stopping.
+            if (!_paused) item.Set(QueueState.Waiting, "Waiting");
+            else item.Set(QueueState.Paused, item.Partial.Folder is not null && item.Fraction is double f ? $"Paused at {f * 100:0}%" : "Paused");
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            item.DiscardPartial(); // There is one when Cancel was pressed while it was still pausing.
+            item.Set(QueueState.Cancelled, "Cancelled");
+        }
+        catch (Exception ex) when (ErrorText.HitsEveryVideo(ex) && _queue.Any(i => i != item && i.State is QueueState.Waiting or QueueState.Running or QueueState.Paused))
+        {
+            PauseBecause(item, Explain(ex));
+        }
+        catch (Exception ex)
+        {
+            // Whatever went wrong, only this download fails; the rest of the queue goes on.
+            item.Set(QueueState.Failed, Explain(ex));
+            _summary.Failed(item.Title, item.Status);
         }
         finally
         {
-            _queueRunning = false;
+            item.Cts.Dispose();
+            item.Cts = null;
+            item.Partial.KeepWhenStopped = false;
+            if (item.IsFinished) item.Request = null;
+            _running--;
             UpdateQueueHeader();
-            UpdateDownloadButton();
-            if (_closeWhenStopped) Close();
         }
+        RunQueue();
+        if (_running > 0) return;
+        if (!_paused && !_closeWhenStopped && _summary.Describe() is { } done) _notifier.Show(done.Heading, done.Text);
+        UpdateDownloadButton();
+        if (_closeWhenStopped) Close();
     }
 
-    /// <summary>Stops the running download, either for good or to continue it later.</summary>
-    void StopRunning(bool keep)
+    /// <summary>Waits until YouTube may be asked about an item's video.</summary>
+    async Task TakeTurnAsync(QueueItem item, CancellationToken ct)
     {
-        if (_queue.FirstOrDefault(i => i.State == QueueState.Running) is not { Cts: { } cts } item) return;
+        var wait = _lookUps.Take();
+        if (wait == TimeSpan.Zero) return;
+        _waitsForTurn = item;
+        item.Set(QueueState.Running, "Starting in a few seconds…");
+        try { await Task.Delay(wait, ct); }
+        catch (OperationCanceledException)
+        {
+            _lookUps.GiveBack();
+            throw;
+        }
+        finally { _waitsForTurn = null; }
+        RunQueue(); // The next one can get in line for its turn.
+    }
+
+    /// <summary>Pauses the queue because the rest of it would fail the same way, until the cause is gone.</summary>
+    void PauseBecause(QueueItem item, string why)
+    {
+        item.Set(QueueState.Paused, why);
+        if (_paused) return;
+        _paused = true;
+        // Those that are downloading may still make it, and if not they end up here too. No other video is looked up, though.
+        if (_waitsForTurn is { } next) Stop(next, keep: true);
+        ShowMessage($"The queue is paused. {why.Replace("try again", "press Resume")}", error: true, saysPaused: true);
+        _notifier.Show("Downloads paused", why);
+    }
+
+    /// <summary>Stops a running download, either for good or to continue it later.</summary>
+    static void Stop(QueueItem item, bool keep)
+    {
+        // One that is being cancelled already stays cancelled when the queue is paused.
+        if (item.Cts is not { } cts || (keep && cts.IsCancellationRequested)) return;
         item.Partial.KeepWhenStopped = keep;
         item.Set(QueueState.Running, keep ? "Pausing…" : "Cancelling…");
         cts.Cancel();
+    }
+
+    /// <summary>Stops all running downloads, either for good or to continue them later.</summary>
+    void StopRunning(bool keep)
+    {
+        foreach (var item in _queue.Where(i => i.State == QueueState.Running).ToList()) Stop(item, keep);
     }
 
     void Pause_Click(object sender, RoutedEventArgs e)
@@ -146,7 +192,7 @@ public partial class MainWindow
     void StartQueue()
     {
         if (_recording) ShowMessage("The queue continues when the recording is finished.");
-        _ = RunQueueAsync();
+        RunQueue();
     }
 
     void QueueRetry_Click(object sender, RoutedEventArgs e)
@@ -222,7 +268,7 @@ public partial class MainWindow
         if (((Button)sender).Tag is not QueueItem item) return;
         if (item.State == QueueState.Running)
         {
-            StopRunning(keep: false);
+            Stop(item, keep: false);
             return;
         }
         if (item.State is QueueState.Waiting or QueueState.Paused) item.Mirror?.SetStatus("");
