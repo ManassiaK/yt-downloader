@@ -63,6 +63,9 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
 {
     const double DownloadShare = DownloadProgress.DownloadShare;
 
+    /// <summary>How long to wait after a first failure, when not as long as usual.</summary>
+    internal TimeSpan? Pause { get; init; }
+
     /// <summary>The fetched video and audio, not joined yet, and the time in the video at which they start.</summary>
     sealed record Streams(string? Video, string? Audio, double Start);
 
@@ -239,7 +242,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         var formats = request.Formats.ToList();
         var address = AddressesOf(request);
         var streams = await Task.WhenAll(formats.Select(f => FragmentStream.OpenAsync(http, address(f.Id), Path.Combine(work.Streams, $"{f.Id}.{f.Ext}"),
-            FragmentSpanAsync, ct))).ConfigureAwait(false);
+            FragmentSpanAsync, ct, Pause))).ConfigureAwait(false);
         try
         {
             // The streams are numbered alike, so the first of them, the picture if there is one, says which fragments are wanted.
@@ -304,7 +307,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
     /// <summary>Fetches a part of each stream. Which part may still be looked up meanwhile: the first piece is needed in any case.</summary>
     async Task FetchPartsAsync(IReadOnlyList<(string Path, AddressSource Address, Task<ByteRange> Part)> streams, IProgress<DownloadProgress>? progress, CancellationToken ct)
     {
-        var opening = streams.Select(s => PieceFile.OpenAsync(http, s.Address, s.Path, ct)).ToList();
+        var opening = streams.Select(s => PieceFile.OpenAsync(http, s.Address, s.Path, ct, Pause)).ToList();
         try
         {
             var files = await Task.WhenAll(opening).ConfigureAwait(false);

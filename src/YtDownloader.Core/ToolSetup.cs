@@ -23,6 +23,9 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
     /// <summary>A download that brings nothing for this long has broken off.</summary>
     internal TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>Where to begin looking for a development copy of yt-dlp, when not at the app itself.</summary>
+    internal string? StartDirectory { get; init; }
+
     readonly string _toolsDir = Path.Combine(dataDirectory ?? AppSettings.DataDirectory, "tools");
 
     /// <summary>Returns ready-to-use tool paths. Throws ToolException with a fix when something is missing.</summary>
@@ -37,7 +40,7 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
         var runtime = await runtimeFound.ConfigureAwait(false) ?? await InstallDenoAsync(status, ct).ConfigureAwait(false);
 
         // A yt-dlp in a "tools" folder beside or above the app wins: that is the development copy.
-        var dev = ToolPaths.Locate().YtDlp;
+        var dev = ToolPaths.Locate(StartDirectory).YtDlp;
         if (File.Exists(dev)) return new ToolPaths(dev, ffmpeg, ffprobe, runtime);
 
         var ytDlp = Path.Combine(_toolsDir, "yt-dlp.exe");

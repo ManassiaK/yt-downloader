@@ -3,14 +3,18 @@ namespace YtDownloader.Core;
 /// <summary>Runs yt-dlp, lending it a copy of the user's cookies file when there is one.</summary>
 public static class YtDlpRunner
 {
-    public static async Task<ProcessResult> RunAsync(ToolPaths tools, IEnumerable<string> args, Action<string>? onStdOutLine = null, CancellationToken ct = default)
+    public static Task<ProcessResult> RunAsync(ToolPaths tools, IEnumerable<string> args, Action<string>? onStdOutLine = null, CancellationToken ct = default) =>
+        RunAsync(tools, args, null, onStdOutLine, ct);
+
+    /// <param name="copies">The folder for the copy of the cookies file. Null for the app's own.</param>
+    internal static async Task<ProcessResult> RunAsync(ToolPaths tools, IEnumerable<string> args, string? copies, Action<string>? onStdOutLine, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(tools);
         var given = args.ToList();
         int at = given.IndexOf("--cookies");
         if (!SignIn.IsFile(tools.SignInChoice) || at < 0 || at + 1 >= given.Count)
             return await ProcessRunner.RunAsync(tools.YtDlp, given, onStdOutLine, ct: ct).ConfigureAwait(false);
-        using var copy = CookiesCopy.Create(tools.SignInChoice!);
+        using var copy = CookiesCopy.Create(tools.SignInChoice!, copies);
         given[at + 1] = copy.FullName;
         return await ProcessRunner.RunAsync(tools.YtDlp, given, onStdOutLine, ct: ct).ConfigureAwait(false);
     }

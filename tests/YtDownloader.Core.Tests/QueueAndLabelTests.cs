@@ -100,26 +100,14 @@ public sealed class QueueAndLabelTests : IDisposable
     }
 
     [Fact]
-    public void A_paused_queue_is_remembered_and_older_files_still_load()
+    public void A_queue_saved_by_an_older_version_still_loads()
     {
         var path = Path.Combine(_dir, "queue.json");
-        SavedDownload[] items = [new("a", "d", @"C:\x", "https://a", QualityPreference.Best, Partial: ".partial-1", Paused: true)];
-        QueueStore.Save(items, path);
-        Assert.Equal(items, QueueStore.Load(path));
-
         File.WriteAllText(path, """[{"Title":"a","Detail":"d","Folder":"C:\\x","Url":"https://a","Quality":{"Kind":0,"MaxHeight":0},"Range":null,"Cut":0,"Subtitles":null,"Aired":null}]""");
         var old = Assert.Single(QueueStore.Load(path));
         Assert.Null(old.Partial);
         Assert.False(old.Paused);
-    }
-
-    [Fact]
-    public void A_failed_download_is_remembered_with_its_reason()
-    {
-        var path = Path.Combine(_dir, "queue.json");
-        SavedDownload[] items = [new("a", "d", @"C:\x", "https://a", QualityPreference.Best, Partial: ".partial-1", Failed: "This video is private.")];
-        QueueStore.Save(items, path);
-        Assert.Equal(items, QueueStore.Load(path));
+        Assert.Null(old.Failed);
     }
 
     [Fact]

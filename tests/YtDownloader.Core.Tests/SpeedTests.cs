@@ -164,6 +164,13 @@ public sealed class SpeedTests : IDisposable
         [.. Names.Select(n => ((AddressSource)((_, _) => Task.FromResult(Address("https://x/" + n + "?x=1"))), Path.Combine(_dir, $"rec.f{n}.mp4")))],
         _ => Task.FromResult(isLive()), CancellationToken.None, TimeSpan.FromMilliseconds(1), TimeSpan.FromMilliseconds(50));
 
+    /// <summary>Holds an answer back until the recording has begun, so that there is something in it however slow the disk is.</summary>
+    void WaitForTheRecordingToBegin() => Assert.True(SpinWait.SpinUntil(() => Names.All(n =>
+    {
+        using var file = new FileStream(Path.Combine(_dir, $"rec.f{n}.mp4"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return file.Length > 0;
+    }), TimeSpan.FromSeconds(20)));
+
     string Recorded(string stream) => File.ReadAllText(Path.Combine(_dir, $"rec.f{stream}.mp4"));
     static string Expected(string stream, int first, int last, params int[] without) =>
         string.Concat(Enumerable.Range(first, last - first + 1).Except(without).Select(n => $"{stream}{n};"));
@@ -197,7 +204,13 @@ public sealed class SpeedTests : IDisposable
     {
         using var stop = new CancellationTokenSource();
         var server = new Live { Head = 5000 };
-        server.Misbehave = (_, n) => { if (n == 200) stop.Cancel(); return null; };
+        server.Misbehave = (_, n) =>
+        {
+            if (n != 200) return null;
+            WaitForTheRecordingToBegin();
+            stop.Cancel();
+            return null;
+        };
         using var http = new HttpClient(server);
         using var live = await Open(http, () => true);
         Assert.Null(await live.RunAsync(stop.Token).WaitAsync(TimeSpan.FromSeconds(30)));
@@ -226,11 +239,14 @@ public sealed class SpeedTests : IDisposable
     {
         var server = new Live();
         int broken = 0;
-        server.Misbehave = (_, n) => n is >= 100 and < 120 && Interlocked.Increment(ref broken) < 300 ? throw new HttpRequestException("reset") : null;
+        // Each fragment is asked for 6 times before it counts as trouble. These 6 use up 36, and the rest is the wait for the connection.
+        server.Misbehave = (_, n) => n is >= 100 and < 103 && Interlocked.Increment(ref broken) < 50 ? throw new HttpRequestException("reset") : null;
         using var http = new HttpClient(server);
         using var live = await Open(http, () => false);
         Assert.Null(await live.RunAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)));
+        Assert.True(broken >= 50);
         Assert.Equal(Expected("v", 0, 300), Recorded("v"));
+        Assert.Equal(Expected("a", 0, 300), Recorded("a"));
     }
 
     [Fact]
@@ -267,7 +283,12 @@ public sealed class SpeedTests : IDisposable
     public async Task What_came_in_before_a_refusal_is_kept()
     {
         var server = new Live();
-        server.Misbehave = (_, n) => n == 150 ? new HttpResponseMessage(HttpStatusCode.Forbidden) : null;
+        server.Misbehave = (_, n) =>
+        {
+            if (n != 150) return null;
+            WaitForTheRecordingToBegin();
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        };
         using var http = new HttpClient(server);
         using var live = await Open(http, () => true);
         Assert.Contains("403", (await live.RunAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)))!.Message);

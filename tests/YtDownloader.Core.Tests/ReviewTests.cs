@@ -116,8 +116,9 @@ public sealed class ReviewTests : IDisposable
     [InlineData("aux.", "_aux")]
     [InlineData("Console", "Console")]
     [InlineData("CONTROL.mp4", "CONTROL.mp4")]
-    [InlineData("  a:b?  c  ", "a b c")]
+    [InlineData("  a/b:c?  d  ", "a b c d")]
     [InlineData("...", "video")]
+    [InlineData("???", "video")]
     public void A_title_never_makes_a_name_windows_keeps_for_itself(string title, string name) =>
         Assert.Equal(name, FileNames.Build(title, null));
 
@@ -142,12 +143,6 @@ public sealed class ReviewTests : IDisposable
     }
 
     // ---- Helper programs ----
-
-    sealed class SilentServer : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.Delay(Timeout.Infinite, ct).ContinueWith<HttpResponseMessage>(_ => throw new TaskCanceledException(), TaskScheduler.Default);
-    }
 
     [Fact]
     public async Task A_first_run_download_that_gets_no_answer_is_a_failure_and_not_a_cancel()
@@ -206,7 +201,6 @@ public sealed class ReviewTests : IDisposable
     [Fact]
     public async Task A_cancelled_program_is_ended_at_once()
     {
-        if (!OperatingSystem.IsWindows()) return;
         using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         var clock = Stopwatch.StartNew();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ProcessRunner.RunAsync("ping", ["-n", "30", "127.0.0.1"], ct: stop.Token));
@@ -243,7 +237,7 @@ public sealed class ReviewTests : IDisposable
         var address = Streams();
         string video = Path.Combine(_dir, "1.mp4"), audio = Path.Combine(_dir, "2.m4a");
         var reports = new List<DownloadProgress>();
-        await live.FetchAsync([(address("1"), video), (address("2"), audio)], 3, 40, new SyncProgress(reports.Add), CancellationToken.None, TimeSpan.Zero);
+        await live.FetchAsync([(address("1"), video), (address("2"), audio)], 3, 40, new SyncProgress<DownloadProgress>(reports.Add), CancellationToken.None, TimeSpan.Zero);
         Assert.Equal(string.Concat(Enumerable.Range(3, 38).Select(n => $"v{n};")), File.ReadAllText(video));
         Assert.Equal(string.Concat(Enumerable.Range(3, 38).Select(n => $"a{n};")), File.ReadAllText(audio));
         Assert.Equal(["1.mp4", "2.m4a"], Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)).Order(StringComparer.Ordinal));
@@ -260,17 +254,6 @@ public sealed class ReviewTests : IDisposable
         var error = await Assert.ThrowsAsync<ToolException>(() =>
             live.FetchAsync([(address("1"), Path.Combine(_dir, "1.mp4"))], 3, 8, null, CancellationToken.None, TimeSpan.Zero));
         Assert.Contains("120 hours", error.Message);
-    }
-
-    /// <summary>Reports at once, on the thread that reports, so a test sees every report by the time the work is done.</summary>
-    sealed class SyncProgress(Action<DownloadProgress> report) : IProgress<DownloadProgress>
-    {
-        readonly Lock _lock = new();
-
-        public void Report(DownloadProgress value)
-        {
-            lock (_lock) report(value);
-        }
     }
 
     // ---- The error log ----
@@ -295,7 +278,7 @@ public sealed class ReviewTests : IDisposable
     {
         var blocked = Path.Combine(_dir, "blocked");
         Directory.CreateDirectory(Path.Combine(blocked, "errors.log"));
-        ErrorLog.Write(new InvalidOperationException("x"), Path.Combine(blocked, "errors.log"));
+        Assert.Null(Record.Exception(() => ErrorLog.Write(new InvalidOperationException("x"), Path.Combine(blocked, "errors.log"))));
     }
 
     // ---- Small things ----

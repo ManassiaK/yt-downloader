@@ -188,7 +188,7 @@ public sealed class FragmentStreamTests : IDisposable
         _server.Asked.Clear();
         // A folder where the fragment's file should go stands in for a disk that can't be written.
         Directory.CreateDirectory(Prefix + ".temp.sq4");
-        await Assert.ThrowsAnyAsync<Exception>(() => stream.FetchAsync(4, null, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => stream.FetchAsync(4, null, CancellationToken.None));
         Assert.Equal([4], _server.Asked);
     }
 
@@ -256,7 +256,7 @@ public sealed class FragmentStreamTests : IDisposable
     public void Progress_counted_in_fragments_still_shows_a_speed()
     {
         var shown = new List<DownloadProgress>();
-        var meter = new ProgressMeter(10, 20, 0.5, new Inline(shown.Add), inSteps: true);
+        var meter = new ProgressMeter(10, 20, 0.5, new SyncProgress<DownloadProgress>(shown.Add), inSteps: true);
         meter.Add(1000);
         Assert.Equal(0.25, shown.Single().Fraction);
         Thread.Sleep(300);
@@ -264,10 +264,5 @@ public sealed class FragmentStreamTests : IDisposable
         Assert.Equal(0.275, shown[^1].Fraction!.Value, 6);
         Assert.True(shown[^1].BytesPerSecond > 0);
         Assert.True(shown[^1].Eta > TimeSpan.Zero);
-    }
-
-    sealed class Inline(Action<DownloadProgress> report) : IProgress<DownloadProgress>
-    {
-        public void Report(DownloadProgress value) => report(value);
     }
 }

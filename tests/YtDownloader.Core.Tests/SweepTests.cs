@@ -15,7 +15,6 @@ public sealed class SweepTests : IDisposable
     [Fact]
     public async Task A_recording_that_cannot_be_finished_is_never_deleted()
     {
-        if (!OperatingSystem.IsWindows()) return;
         // Stands in for yt-dlp: records something, and leaves a folder where the labels should be written, like a disk that can't be.
         var recorder = Path.Combine(_dir, "yt-dlp.cmd");
         File.WriteAllText(recorder, """
@@ -46,7 +45,7 @@ public sealed class SweepTests : IDisposable
     {
         int asked = 0;
         using var http = new HttpClient(new Answers(() => { asked++; return new ByteArrayContent(new byte[10]); }));
-        var patience = TimeSpan.FromMilliseconds(200);
+        var patience = TimeSpan.FromMilliseconds(100);
         var got = await VideoServer.AskAsync<int>(http, (_, _) => Task.FromResult(new StreamAddress("https://x/", new Dictionary<string, string>())), TimeSpan.Zero,
             a => StreamSources.Request(a.Url, a.Headers),
             async (_, read) =>

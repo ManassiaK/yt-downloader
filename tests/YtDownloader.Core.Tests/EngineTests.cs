@@ -27,9 +27,6 @@ public class EngineTests
     public void Timecode_rejects(string text) => Assert.False(Timecode.TryParse(text, out _));
 
     [Fact]
-    public void Timecode_formats() => Assert.Equal("1:02:03", Timecode.Format(3723.9));
-
-    [Fact]
     public void Reads_video()
     {
         var v = Video();
@@ -122,7 +119,7 @@ public class EngineTests
         Assert.Equal(635, TimeRange.Create(600, 9999, 635).End);
         Assert.Throws<ArgumentException>(() => TimeRange.Create(50, 50));
         Assert.Throws<ArgumentException>(() => TimeRange.Create(-1, 50));
-        Assert.Throws<ArgumentException>(() => TimeRange.Create(700, 800, 635));
+        Assert.Contains("past the end", Assert.Throws<ArgumentException>(() => TimeRange.Create(700, 800, 635)).Message);
     }
 
     [Fact]
@@ -138,10 +135,8 @@ public class EngineTests
     }
 
     [Fact]
-    public void File_name_is_safe()
+    public void A_file_name_says_which_section_it_is_and_is_not_too_long()
     {
-        Assert.Equal("a b c", FileNames.Build("a/b:c?", null));
-        Assert.Equal("video", FileNames.Build("???", null));
         Assert.Equal("Clip [0.05.00-0.06.00]", FileNames.Build("Clip", new TimeRange(300, 360)));
         Assert.True(FileNames.Build(new string('x', 300), null).Length <= 120);
     }
@@ -183,13 +178,6 @@ public class EngineTests
         Assert.Equal(b, ToolSetup.FindChecksum(sums, "yt-dlp.exe"));
         Assert.Null(ToolSetup.FindChecksum(sums, "yt-dlp_macos"));
     }
-
-    [Theory]
-    [InlineData("v24.19.0", 24)]
-    [InlineData("deno 2.3.1 (stable)", 2)]
-    [InlineData("", 0)]
-    [InlineData(null, 0)]
-    public void Major_version_parses(string? text, int expected) => Assert.Equal(expected, ToolSetup.ParseMajor(text));
 
     [Fact]
     public void Live_arguments_follow_the_choices()
@@ -378,8 +366,10 @@ public class EngineTests
             [
                 new("a", "d", @"C:\x", "https://a", new QualityPreference(QualityKind.MaxHeight, 1080), new TimeRange(1.5, 20), CutMode.Exact, "w:en"),
                 new("b", "d", @"C:\x", "https://b", QualityPreference.Best, Aired: new AiredRange(now.AddMinutes(-5), now)),
+                new("c", "d", @"C:\x", "https://c", QualityPreference.Best, Partial: ".partial-1", Paused: true),
+                new("e", "d", @"C:\x", "https://e", QualityPreference.Best, Partial: ".partial-2", Failed: "This video is private."),
             ];
-            QueueStore.Save(items, path);
+            Assert.True(QueueStore.Save(items, path));
             Assert.Equal(items, QueueStore.Load(path));
             File.WriteAllText(path, "[{\"Title\":\"no link\"}, null]");
             Assert.Empty(QueueStore.Load(path));

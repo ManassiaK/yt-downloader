@@ -92,7 +92,7 @@ public sealed class PieceFileTests : IDisposable
         var bytes = File.ReadAllBytes(FilePath);
         Assert.Equal(Stream.Length, bytes.Length);
         Assert.Equal(Stream[(Piece * 2)..(Piece * 4)], bytes[(Piece * 2)..(Piece * 4)]);
-        Assert.All(bytes[Piece..(Piece * 2)], b => Assert.Equal(0, b));
+        Assert.False(bytes.AsSpan(Piece, Piece).ContainsAnyExcept((byte)0));
     }
 
     [Fact]

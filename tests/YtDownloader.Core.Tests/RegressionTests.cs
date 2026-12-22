@@ -216,10 +216,6 @@ public sealed class RegressionTests : IDisposable
     }
 
     [Fact]
-    public void A_start_past_the_end_is_named_as_the_problem() =>
-        Assert.Contains("past the end", Assert.Throws<ArgumentException>(() => TimeRange.Create(1800, 1860, 280)).Message);
-
-    [Fact]
     public void Sliders_move_in_seconds_and_reach_the_real_end()
     {
         Assert.Equal(299, RangeEdit.Snap(299, 634.4));
@@ -235,12 +231,6 @@ public sealed class RegressionTests : IDisposable
         Assert.Contains("120 hours", AiredRange.Read("99999999:00:00", "0:02:00", now).Problem);
         Assert.NotNull(AiredRange.Read("0:02:00", "0:05:00", now).Problem);
         Assert.Equal(new AiredRange(now.AddMinutes(-5), now.AddMinutes(-2)), AiredRange.Read("5:00", "2:00", now).Range);
-    }
-
-    sealed class SilentServer : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.Delay(Timeout.Infinite, ct).ContinueWith<HttpResponseMessage>(_ => throw new TaskCanceledException(), TaskScheduler.Default);
     }
 
     [Fact]

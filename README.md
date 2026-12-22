@@ -16,7 +16,7 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 
 - `src/YtDownloader.Core` - the engine: reads a link, lists streams, builds and runs downloads. No window code.
 - `src/YtDownloader.App` - the WPF window.
-- `tests/YtDownloader.Core.Tests` - engine tests. They use saved yt-dlp output and never call YouTube.
+- `tests/YtDownloader.Core.Tests` - engine tests. They use saved yt-dlp output and never call YouTube. The ones that cut a real video need ffmpeg and are skipped without it.
 - `tools/` - yt-dlp.exe for local development. Not committed.
 
 ## Install
