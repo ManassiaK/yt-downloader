@@ -68,3 +68,7 @@ The window follows the rules Google publishes for its own apps, [Material 3](htt
 - Font: [Google Sans](https://fonts.google.com/specimen/Google+Sans), under the SIL Open Font License. The licence is in `src/YtDownloader.App/Fonts/OFL.txt`, and inside the app beside the font.
 - Icons: [Material Symbols](https://fonts.google.com/icons), under the Apache License 2.0.
 - Films in the pictures: [Big Buck Bunny](https://peach.blender.org/) and other open movies, © Blender Foundation, under Creative Commons Attribution.
+
+## Licence
+
+The code is under the [MIT License](LICENSE). The font, the icons and the films in the pictures have their own licences, named under Look.
