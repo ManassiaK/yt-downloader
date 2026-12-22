@@ -26,11 +26,13 @@ static class VideoServer
     /// Takes what it needs from an answer, reading it through the reader. Null says that the answer
     /// isn't what was asked for. Its own errors, such as a full disk, are not a reason to ask again.
     /// </param>
+    /// <param name="patience">How long nothing may arrive before the connection counts as broken.</param>
     /// <param name="received">Told how many bytes came in, from several threads. Negative when they have to be fetched again.</param>
     public static async Task<T> AskAsync<T>(HttpClient http, AddressSource source, TimeSpan pause, Func<StreamAddress, HttpRequestMessage> ask,
-        Func<HttpResponseMessage, Reader, Task<T?>> take, Action<int>? received, CancellationToken ct) where T : struct
+        Func<HttpResponseMessage, Reader, Task<T?>> take, Action<int>? received, CancellationToken ct, TimeSpan? patience = null) where T : struct
     {
         var address = await source(null, ct).ConfigureAwait(false);
+        var limit = patience ?? Patience;
         int refusals = 0;
         for (int attempt = 1; ; attempt++)
         {
@@ -40,7 +42,7 @@ static class VideoServer
             {
                 // Runs out when nothing arrives for a while, not when an answer takes long.
                 using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                quiet.CancelAfter(Patience);
+                quiet.CancelAfter(limit);
                 bool Failed(Exception ex) => ex is HttpRequestException or IOException || (ex is OperationCanceledException && !ct.IsCancellationRequested);
 
                 using var request = ask(address);
@@ -53,14 +55,17 @@ static class VideoServer
                     Stream body;
                     try { body = await response.Content.ReadAsStreamAsync(quiet.Token).ConfigureAwait(false); }
                     catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
+                    quiet.CancelAfter(Timeout.InfiniteTimeSpan);
                     async ValueTask<int> Read(Memory<byte> buffer)
                     {
                         int read;
+                        quiet.CancelAfter(limit);
                         try { read = await body.ReadAsync(buffer, quiet.Token).ConfigureAwait(false); }
                         catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
+                        // Doesn't run while what came is written down: a slow disk isn't a broken connection.
+                        quiet.CancelAfter(Timeout.InfiniteTimeSpan);
                         got += read;
                         if (read > 0) received?.Invoke(read);
-                        quiet.CancelAfter(Patience);
                         return read;
                     }
                     if (await take(response, Read).ConfigureAwait(false) is { } taken) return taken;

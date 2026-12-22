@@ -370,7 +370,8 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         {
             ProcessResult result;
             try { result = await YtDlpRunner.RunAsync(tools, Subtitles.Args(tools, url, track, work), ct: ct).ConfigureAwait(false); }
-            catch (ToolException) { return (null, "subtitles couldn't be fetched"); }
+            // Lending yt-dlp the cookies file can fail too, when another program is writing it.
+            catch (Exception ex) when (ex is ToolException or IOException or UnauthorizedAccessException) { return (null, "subtitles couldn't be fetched"); }
             if (Directory.GetFiles(work, "subs.*json3").FirstOrDefault() is { } file)
             {
                 try

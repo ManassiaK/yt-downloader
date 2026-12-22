@@ -32,7 +32,8 @@ public static class QueueStore
         }
     }
 
-    public static void Save(IEnumerable<SavedDownload> items, string? path = null)
+    /// <returns>False when it couldn't be written. That is no reason to stop a download.</returns>
+    public static bool Save(IEnumerable<SavedDownload> items, string? path = null)
     {
         ArgumentNullException.ThrowIfNull(items);
         try
@@ -42,13 +43,14 @@ public static class QueueStore
             if (list.Count == 0)
             {
                 if (File.Exists(path)) File.Delete(path);
-                return;
+                return true;
             }
             SafeFile.Write(path, JsonSerializer.Serialize(list));
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Not being able to remember the queue shouldn't stop a download.
+            return false;
         }
     }
 }

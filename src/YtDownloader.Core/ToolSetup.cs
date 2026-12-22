@@ -20,6 +20,9 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
     /// <summary>An update that takes longer than this is left for the next run.</summary>
     static readonly TimeSpan UpdateTime = TimeSpan.FromMinutes(2);
 
+    /// <summary>A download that brings nothing for this long has broken off.</summary>
+    internal TimeSpan Patience { get; init; } = TimeSpan.FromSeconds(30);
+
     readonly string _toolsDir = Path.Combine(dataDirectory ?? AppSettings.DataDirectory, "tools");
 
     /// <summary>Returns ready-to-use tool paths. Throws ToolException with a fix when something is missing.</summary>
@@ -59,8 +62,9 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
         limit.CancelAfter(UpdateTime);
         try
         {
-            await ProcessRunner.RunAsync(ytDlp, ["-U"], ct: limit.Token).ConfigureAwait(false);
-            MarkUpdated();
+            var update = await ProcessRunner.RunAsync(ytDlp, ["-U"], ct: limit.Token).ConfigureAwait(false);
+            // After a failure, such as having no connection, the next run tries again instead of waiting a day.
+            if (update.ExitCode == 0) MarkUpdated();
         }
         catch (ToolException) { }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
@@ -173,14 +177,17 @@ public sealed partial class ToolSetup(HttpClient http, string? dataDirectory = n
                         var buffer = new byte[1 << 17];
                         long done = 0;
                         int read, shown = -1;
-                        while ((read = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                        using var quiet = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        quiet.CancelAfter(Patience);
+                        while ((read = await source.ReadAsync(buffer, quiet.Token).ConfigureAwait(false)) > 0)
                         {
+                            quiet.CancelAfter(Timeout.InfiniteTimeSpan); // Only waiting for the network counts, not for the disk.
                             await file.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
                             done += read;
                             int percent = total > 0 ? (int)(done * 100 / total.Value) : 0;
-                            if (percent == shown) continue;
+                            if (percent != shown) status?.Report($"Downloading {name} (first run only)… {percent}%");
                             shown = percent;
-                            status?.Report($"Downloading {name} (first run only)… {percent}%");
+                            quiet.CancelAfter(Patience);
                         }
                     }
                 }

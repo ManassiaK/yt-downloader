@@ -29,15 +29,14 @@ public sealed class QueueSlot : IDisposable
             if (File.Exists(path))
             {
                 // Saved under this window's name before the other copy goes, so a crash in between loses nothing.
-                mine.Save(unfinished);
-                QueueStore.Save([], path);
+                if (mine.Save(unfinished)) QueueStore.Save([], path);
             }
             claim.Dispose();
         }
         return (mine, unfinished);
     }
 
-    public void Save(IEnumerable<SavedDownload> items) => QueueStore.Save(items, _path);
+    public bool Save(IEnumerable<SavedDownload> items) => QueueStore.Save(items, _path);
 
     public void Dispose() => _claim.Dispose();
 }

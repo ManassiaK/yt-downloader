@@ -65,14 +65,15 @@ public sealed class LiveRecorder(ToolPaths tools)
             {
                 // A cover or title that is missing isn't worth a message about the recording.
                 await new Finisher(tools).RunAsync([.. inputs.Select(f => new FinishInput(f, ""))], FileLabels.For(info) with { Chapters = [] }, info.Thumbnail, work, built, CancellationToken.None).ConfigureAwait(false);
+                return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built), NoteFor(result));
             }
-            catch (ToolException)
+            catch (Exception ex)
             {
-                // Keep the raw recording rather than lose it.
+                // Whatever went wrong, such as a full disk, keep the raw recording: it can't be made again.
                 folder.Keep = true;
-                throw new ToolException($"The recording couldn't be repackaged. Its raw files are kept in {work}");
+                if (ex is not (ToolException or IOException or UnauthorizedAccessException)) throw;
+                throw new ToolException($"The recording couldn't be finished. Its raw files are kept in {work}");
             }
-            return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built), NoteFor(result));
         }
     }
 
