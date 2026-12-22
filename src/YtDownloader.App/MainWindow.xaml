@@ -50,9 +50,9 @@
                 </Border>
                 <DockPanel Margin="22,0,10,0">
                     <local:Icon Data="{StaticResource IconLink}" Size="24" Foreground="{DynamicResource Quiet}" Margin="0,0,14,0" />
-                    <Button x:Name="LoadButton" DockPanel.Dock="Right" Content="Load" Margin="4,0,0,0" Click="Load_Click" />
-                    <Button x:Name="PasteButton" DockPanel.Dock="Right" Style="{StaticResource TextButton}" Content="Paste" local:Ui.Icon="{StaticResource IconContentPaste}" Margin="8,0,0,0" ToolTip="Pastes a link and loads it" Click="Paste_Click" />
-                    <TextBox x:Name="UrlBox" Style="{StaticResource BareBox}" local:Ui.Hint="Paste a YouTube link" AutomationProperties.Name="YouTube link" KeyDown="UrlBox_KeyDown" />
+                    <!-- Pastes and loads, or loads what was typed: see UpdateLinkButton. As wide in both cases, so that nothing jumps while typing. -->
+                    <Button x:Name="LinkButton" DockPanel.Dock="Right" MinWidth="104" Margin="8,0,0,0" Click="Link_Click" />
+                    <TextBox x:Name="UrlBox" Style="{StaticResource BareBox}" local:Ui.Hint="Paste a YouTube link" AutomationProperties.Name="YouTube link" KeyDown="UrlBox_KeyDown" TextChanged="UrlBox_TextChanged" />
                 </DockPanel>
             </Grid>
         </Border>

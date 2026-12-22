@@ -15,7 +15,29 @@ public partial class MainWindow
 {
     // ---- Loading a link ----
 
-    void Paste_Click(object sender, RoutedEventArgs e)
+    /// <summary>The link in the box that needs no loading: it was loaded, or the button pasted it. Any other was typed or changed.</summary>
+    string _knownLink = "";
+
+    bool HasNewLink => UrlBox.Text.Trim() is { Length: > 0 } link && link != _knownLink;
+
+    /// <summary>One button takes the link from the clipboard, or loads the one that was typed. It keeps its name while it works.</summary>
+    void UpdateLinkButton()
+    {
+        if (_busy) return;
+        LinkButton.Content = HasNewLink ? "Load" : "Paste";
+        LinkButton.ToolTip = HasNewLink ? null : "Pastes the link you copied and loads it";
+        Ui.SetIcon(LinkButton, HasNewLink ? null : Ui.Icon("ContentPaste"));
+    }
+
+    void UrlBox_TextChanged(object sender, TextChangedEventArgs e) => UpdateLinkButton();
+
+    void Link_Click(object sender, RoutedEventArgs e)
+    {
+        if (HasNewLink) _ = LoadAsync(false);
+        else PasteAndLoad();
+    }
+
+    void PasteAndLoad()
     {
         string text;
         try
@@ -28,12 +50,15 @@ public partial class MainWindow
             ShowMessage("The clipboard is in use by another program. Try again.", error: true);
             return;
         }
-        if (text.Length == 0) return;
+        if (text.Length == 0)
+        {
+            ShowMessage("There is no link to paste. Copy one first.", error: true);
+            return;
+        }
+        _knownLink = text;
         UrlBox.Text = text;
         _ = LoadAsync(false);
     }
-
-    void Load_Click(object sender, RoutedEventArgs e) => _ = LoadAsync(false);
 
     void WholePlaylist_Click(object sender, RoutedEventArgs e) => _ = LoadAsync(true);
 
@@ -70,6 +95,7 @@ public partial class MainWindow
             var result = await _client.ProbeAsync(url, wholePlaylist, ct: _cts!.Token);
             if (result.Playlist is { } playlist) ShowPlaylist(playlist);
             else ShowVideo(result.Video!, offerPlaylist: !wholePlaylist && url.Contains("list=", StringComparison.Ordinal));
+            _knownLink = url;
         }
         catch (OperationCanceledException) when (_cts!.IsCancellationRequested)
         {
@@ -252,8 +278,8 @@ public partial class MainWindow
         bool loaded = _playlist is not null || _video is not null;
         DownloadButton.Visibility = loaded && !_busy ? Visibility.Visible : Visibility.Collapsed;
         BottomBar.HorizontalAlignment = loaded || _busy ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
-        // One button stands out at a time: Load until there is something to download.
-        LoadButton.Style = (Style)FindResource(loaded ? "PaleButton" : "MainButton");
+        // One button stands out at a time: the one for the link until there is something to download.
+        LinkButton.Style = (Style)FindResource(loaded ? "PaleButton" : "MainButton");
         Ui.SetIcon(DownloadButton, Ui.Icon("Download"));
         if (_playlist is not null)
         {

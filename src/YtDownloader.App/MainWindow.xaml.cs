@@ -104,6 +104,7 @@ public partial class MainWindow : Window
         foreach (var (name, pref) in prefs.Where(x => x.Pref.Kind is QualityKind.Best or QualityKind.MaxHeight))
             LiveQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         LiveQuality.SelectedIndex = 0;
+        UpdateLinkButton();
         UpdateDownloadButton();
         SourceInitialized += (_, _) => Theme.ColorTitleBar(this);
         Root.SizeChanged += (_, _) => ArrangeQueue();
@@ -143,7 +144,7 @@ public partial class MainWindow : Window
         {
             EndWork();
             SetBusy(false);
-            if (_client is null) LoadButton.IsEnabled = PasteButton.IsEnabled = false;
+            if (_client is null) LinkButton.IsEnabled = false;
         }
     }
 
@@ -248,9 +249,10 @@ public partial class MainWindow : Window
             _cts?.Dispose();
             _cts = new CancellationTokenSource();
         }
-        LoadButton.IsEnabled = PasteButton.IsEnabled = WholePlaylistButton.IsEnabled = FolderButton.IsEnabled = !busy;
+        LinkButton.IsEnabled = WholePlaylistButton.IsEnabled = FolderButton.IsEnabled = !busy;
         VideoPanel.IsEnabled = PlaylistPanel.IsEnabled = !busy;
         CancelButton.IsEnabled = busy && canCancel;
+        UpdateLinkButton();
         UpdateDownloadButton();
     }
 
