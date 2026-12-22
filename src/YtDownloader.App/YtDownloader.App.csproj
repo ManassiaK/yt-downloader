@@ -14,4 +14,11 @@
     <Product>YT Downloader</Product>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Google Sans, from fonts.google.com. Its licence goes along with it, as it asks. -->
+    <Resource Include="Fonts\*.ttf" />
+    <None Remove="Fonts\OFL.txt" />
+    <Resource Include="Fonts\OFL.txt" />
+  </ItemGroup>
+
 </Project>

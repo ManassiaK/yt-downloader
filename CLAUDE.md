@@ -27,6 +27,15 @@ In `src/YtDownloader.Core`:
 
 `src/YtDownloader.App` is one window, `MainWindow`, split by area into partial files. It has no tests, so say so when a change there is only built and not tried.
 
+What it looks like is in `src/YtDownloader.App/Look`:
+
+- `Light.xaml` and `Dark.xaml` hold the same colours by the same names. `Theme` swaps them while the app runs, so they are always `DynamicResource`, also in code (`SetResourceReference`).
+- `Controls.xaml` has the style of every control. WPF's own theme isn't used, so a kind of control that isn't in there yet looks like Windows 7.
+- `Surface` draws what can be pressed, `Marks.cs` switches, ticks, dots and slider handles, `Drawings.cs` the icons, the wavy progress line, the range line and the shape that shows loading. `Opening.cs` has what unfolds (menus, tips, the sign-in card) and what makes room for itself. `Ui` has the attached properties.
+- Everything that moves goes through `Motion`, which has Google's own springs and curves and does nothing gradually when Windows' animations are off. The numbers are from Jetpack Compose and material-web, so look there before changing one. Buttons never swing past their shape, rows and switches do.
+- While a button is held down the pointer counts as being on the button and not on what is in it, so `Surface` gets that from the button (`IsLit`). A popup stands where its outermost part is, so that part must not be the one that is scaled.
+- One main button (`MainButton`) stands out at a time, text is in sentence case and only Regular or Medium, and lists are rows with 2 between them and round outer corners.
+
 ## Rules that are easy to break
 
 - Never call YouTube from a test. Real runs by hand must be few: they can get this PC's connection blocked.
@@ -35,6 +44,8 @@ In `src/YtDownloader.Core`:
 - WebM fragments don't say how long they are, so their times are read from their packets.
 - Files have CRLF line endings. Scripted edits have to keep them.
 - Comments and messages are plain sentences. An error the user sees is a `ToolException` that says what to do.
+
+- `WorkArea` on this PC is 898 wide, so the layout with the queue beside the video (`ArrangeQueue`, from 1160) only shows here when the content is scaled down.
 
 ## Tests
 

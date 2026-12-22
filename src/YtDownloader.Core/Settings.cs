@@ -4,7 +4,8 @@ using System.Text.Json;
 namespace YtDownloader.Core;
 
 /// <summary>The choices the app remembers between runs.</summary>
-public sealed record AppSettings(string? Folder = null, string? SignIn = null)
+/// <param name="Theme">"light" or "dark" when that was chosen in the app, or null to follow Windows.</param>
+public sealed record AppSettings(string? Folder = null, string? SignIn = null, string? Theme = null)
 {
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 

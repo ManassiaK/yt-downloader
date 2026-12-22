@@ -255,8 +255,10 @@ public class EngineTests
         try
         {
             Assert.Equal(new AppSettings(), AppSettings.Load(path));
-            new AppSettings(@"D:\Clips", "firefox").Save(path);
-            Assert.Equal(new AppSettings(@"D:\Clips", "firefox"), AppSettings.Load(path));
+            new AppSettings(@"D:\Clips", "firefox", "light").Save(path);
+            Assert.Equal(new AppSettings(@"D:\Clips", "firefox", "light"), AppSettings.Load(path));
+            File.WriteAllText(path, """{ "Folder": "D:\\Clips" }""");
+            Assert.Equal(new AppSettings(@"D:\Clips"), AppSettings.Load(path)); // Saved by a version without the later choices.
             File.WriteAllText(path, "{ not json");
             Assert.Equal(new AppSettings(), AppSettings.Load(path));
         }

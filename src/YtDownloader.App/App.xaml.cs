@@ -1,4 +1,4 @@
-﻿using System.Windows;
+using System.Windows;
 using System.Windows.Threading;
 using YtDownloader.Core;
 
@@ -23,6 +23,7 @@ public partial class App : Application
             ErrorLog.Write(args.Exception);
             args.SetObserved();
         };
+        Theme.Start(AppSettings.Load().Theme);
         base.OnStartup(e);
     }
 

@@ -8,6 +8,7 @@ A Windows program that downloads all of a YouTube video or livestream, or only a
 - Long playlists are downloaded with a short wait between videos, so that YouTube doesn't block them. If it does, or the connection drops or the disk is full, the queue pauses itself instead of failing every video.
 - Saved files carry the video's title, channel, date, link, chapters and cover image.
 - A Windows notification says when the queue is finished, unless the window is in use.
+- The window is light or dark, as Windows is, or the other one if you choose it with the button at the top.
 - Copies that YouTube made itself, such as AI-enlarged video and volume-levelled sound, are left out.
 
 It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg](https://ffmpeg.org/).
@@ -15,7 +16,7 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 ## Layout
 
 - `src/YtDownloader.Core` - the engine: reads a link, lists streams, builds and runs downloads. No window code.
-- `src/YtDownloader.App` - the WPF window.
+- `src/YtDownloader.App` - the WPF window. Its colours, icons, controls and light or dark are in `Look`.
 - `tests/YtDownloader.Core.Tests` - engine tests. They use stand-ins for YouTube and the helper programs, and never go online. The ones that cut a real video need ffmpeg and are skipped without it.
 - `tools/` - yt-dlp.exe for local development. Not committed.
 
@@ -42,3 +43,10 @@ dotnet run --project src/YtDownloader.App
 ## Release
 
 Push a tag such as `v0.1.0`. The release workflow runs the tests, builds a single self-contained exe and attaches it to a GitHub Release.
+
+## Look
+
+The window follows the rules Google publishes for its own apps, [Material 3](https://m3.material.io). The app has nothing to do with Google and isn't endorsed by it.
+
+- Font: [Google Sans](https://fonts.google.com/specimen/Google+Sans), under the SIL Open Font License. The licence is in `src/YtDownloader.App/Fonts/OFL.txt`, and inside the app beside the font.
+- Icons: [Material Symbols](https://fonts.google.com/icons), under the Apache License 2.0.

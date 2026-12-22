@@ -6,6 +6,7 @@ using System.IO;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using YtDownloader.Core;
@@ -56,7 +57,6 @@ public partial class MainWindow : Window
     bool _busy;
     AppSettings _settings = AppSettings.Load();
     ToolPaths? _tools;
-    bool _selectingSignIn;
     readonly Dictionary<string, Task<BitmapSource?>> _sheets = [];
     int _previewVersion;
     readonly List<TimeRange> _sections = [];
@@ -73,12 +73,11 @@ public partial class MainWindow : Window
         _folder = string.IsNullOrWhiteSpace(_settings.Folder)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader")
             : _settings.Folder;
-        FolderText.Text = _folder;
-        SignInBox.Items.Add(new ComboBoxItem { Content = "Not signed in", Tag = "" });
-        foreach (var browser in SignIn.Browsers)
-            SignInBox.Items.Add(new ComboBoxItem { Content = $"Use my {SignIn.BrowserName(browser)} sign-in", Tag = browser });
-        SignInBox.Items.Add(new ComboBoxItem { Content = "Cookies file…", Tag = "file" });
-        SelectSignIn(_settings.SignIn);
+        ShowFolder();
+        AddSignIns();
+        ShowSignIn();
+        ShowTheme();
+        Theme.Changed += ShowTheme;
         QualityList.ItemsSource = _qualities;
         PlaylistList.ItemsSource = _rows;
         QueueList.ItemsSource = _queue;
@@ -98,8 +97,12 @@ public partial class MainWindow : Window
         foreach (var (name, pref) in prefs.Where(x => x.Pref.Kind is QualityKind.Best or QualityKind.MaxHeight))
             LiveQuality.Items.Add(new ComboBoxItem { Content = name, Tag = pref });
         LiveQuality.SelectedIndex = 0;
+        UpdateDownloadButton();
+        SourceInitialized += (_, _) => Theme.ColorTitleBar(this);
+        Root.SizeChanged += (_, _) => ArrangeQueue();
         Loaded += async (_, _) =>
         {
+            UrlBox.Focus();
             _ = CheckForUpdateAsync();
             await PrepareToolsAsync();
             if (_client is not null) RestoreQueue();
@@ -117,7 +120,7 @@ public partial class MainWindow : Window
             var status = new Progress<string>(text => ShowMessage(text));
             _tools = await new ToolSetup(Http).PrepareAsync(status, _cts!.Token);
             ApplyTools();
-            ShowMessage("Paste a video or playlist link to start.");
+            ShowMessage("");
         }
         catch (OperationCanceledException) when (_cts!.IsCancellationRequested)
         {
@@ -153,10 +156,18 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog(this) == true)
         {
             _folder = dialog.FolderName;
-            FolderText.Text = _folder;
+            ShowFolder();
             _settings = _settings with { Folder = _folder };
             _settings.Save();
         }
+    }
+
+    void ShowFolder()
+    {
+        // The last two names say enough. The whole path can be long, and is in the tip.
+        var names = _folder.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        FolderText.Text = "Save to " + (names.Length > 2 ? Path.Combine(names[^2], names[^1]) : _folder);
+        FolderButton.ToolTip = $"Downloads are saved in {_folder}. Press to choose another folder.";
     }
 
     void Show_Click(object sender, RoutedEventArgs e)
@@ -191,7 +202,7 @@ public partial class MainWindow : Window
         }
         if (_queueRunning)
         {
-            bool close = new ConfirmWindow("Downloads are still running. Close anyway? They continue the next time you open the app.") { Owner = this }.ShowDialog() == true;
+            bool close = new ConfirmWindow("Close while downloading?", "Downloads are still running. They continue the next time you open the app.", "Close anyway", "Keep open") { Owner = this }.ShowDialog() == true;
             // The queue may have finished while the question was open.
             if (!close || _queueRunning)
             {
@@ -234,19 +245,26 @@ public partial class MainWindow : Window
         UpdateDownloadButton();
     }
 
-    void ShowProgress(double? fraction)
-    {
-        Progress.IsIndeterminate = fraction is null;
-        if (fraction is double f) Progress.Value = f;
-    }
-
     void ShowMessage(string text, bool error = false, bool saysPaused = false)
     {
         _saysPaused = saysPaused;
+        MessageRoom.IsOpen = text.Length > 0;
+        // One that goes away keeps its words until it is gone.
+        if (text.Length == 0) return;
         MessageText.Text = text;
-        MessageText.Tag = error;
-        MessageText.Foreground = error ? ThemeBrushes.Error : ThemeBrushes.Quiet;
+        Ui.SetIsWrong(MessageBar, error);
     }
+
+    /// <summary>Lets a part of the window rise into place when it comes up.</summary>
+    static void Appear(UIElement element)
+    {
+        if (element.RenderTransform is not TranslateTransform { IsFrozen: false } rise) element.RenderTransform = rise = new TranslateTransform();
+        Motion.Go(rise, TranslateTransform.YProperty, 0, Spring.DefaultSpatial, from: 30);
+        Motion.Go(element, OpacityProperty, 1, Spring.SlowEffects, from: 0);
+    }
+
+    /// <summary>Darkens the window while a question about it is open.</summary>
+    internal void Darken(bool dark) => Motion.Go(Shade, OpacityProperty, dark ? 1 : 0, Spring.SlowEffects);
 
     static string Describe(DownloadProgress p) => p.Stage switch
     {
