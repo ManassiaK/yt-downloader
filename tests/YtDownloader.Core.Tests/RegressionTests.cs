@@ -248,10 +248,11 @@ public sealed class RegressionTests : IDisposable
     {
         using var http = new HttpClient(new SilentServer()) { Timeout = TimeSpan.FromMilliseconds(50) };
         var live = new LiveSectionDownloader(new ToolPaths("yt-dlp", "ffmpeg", "ffprobe"), http);
-        await Assert.ThrowsAsync<ToolException>(() => live.ReadHeadAsync("https://x/", new Dictionary<string, string>(), CancellationToken.None));
+        AddressSource address = (_, _) => Task.FromResult(new StreamAddress("https://x/", new Dictionary<string, string>()));
+        await Assert.ThrowsAsync<ToolException>(() => live.ReadHeadAsync([address], CancellationToken.None, TimeSpan.Zero));
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => live.ReadHeadAsync("https://x/", new Dictionary<string, string>(), cancelled.Token));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => live.ReadHeadAsync([address], cancelled.Token, TimeSpan.Zero));
     }
 
     [Fact]

@@ -42,14 +42,8 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
             var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, url, ids, c, fromStart), StreamSources.Usable(info.Addresses, ids));
 
             // Both streams use the same numbering, so one set of numbers keeps them in step.
-            Head? head = null;
-            foreach (var id in ids)
-            {
-                var source = await address(id)(null, ct).ConfigureAwait(false);
-                var h = await ReadHeadAsync(source.Url, source.Headers, ct).ConfigureAwait(false);
-                if (head is null || h.Number < head.Number) head = h;
-            }
-            var (first, last) = Pieces(head!, DateTimeOffset.UtcNow, aired);
+            var head = await ReadHeadAsync(ids.Select(address), ct).ConfigureAwait(false);
+            var (first, last) = Pieces(head, DateTimeOffset.UtcNow, aired);
             var files = formats.Select(f => work.PathOf($"{f.Id}.{f.Ext}")).ToList();
             await FetchAsync(ids.Select((id, i) => (address(id), files[i])).ToList(), first, last, progress, ct).ConfigureAwait(false);
 
@@ -62,7 +56,8 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
                 Chapters = [],
             };
             var inputs = files.Select((f, i) => new FinishInput(f, i == 0 && option.Video is not null ? "v:0" : "a:0")).ToList();
-            var note = await new Finisher(tools).RunAsync(inputs, labels, info.Thumbnail, work.FullName, built, ct).ConfigureAwait(false);
+            var finisher = new Finisher(tools);
+            var note = await finisher.RunAsync(inputs, labels, info.Thumbnail is { } cover ? finisher.FetchCoverAsync(cover, work.FullName, ct) : null, work.FullName, built, ct).ConfigureAwait(false);
             var final = FileNames.Publish(outputDirectory, $"{FileNames.Build(title, null)} {clockText}", built);
             progress?.Report(new DownloadProgress(DownloadStage.Done, 1));
             return new DownloadResult(final, note);
@@ -92,7 +87,7 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
         {
             throw new ToolException($"Part of that section isn't available. Streams go back at most {AiredRange.MaxHours} hours, some less.");
         }
-        for (int i = 0; i < fragments.Count; i++) await fragments[i].JoinAsync(first, last, streams[i].File, ct).ConfigureAwait(false);
+        await Task.WhenAll(fragments.Select((f, i) => f.JoinAsync(first, last, streams[i].File, ct))).ConfigureAwait(false);
     }
 
     /// <summary>The newest piece of a stream: its number, and the stream time in seconds at which it begins.</summary>
@@ -136,16 +131,17 @@ public sealed class LiveSectionDownloader(ToolPaths tools, HttpClient http)
             : string.Create(CultureInfo.InvariantCulture, $"{address.TrimEnd('/')}/sq/{number}");
     }
 
-    internal async Task<Head> ReadHeadAsync(string address, IReadOnlyDictionary<string, string> headers, CancellationToken ct)
+    /// <summary>How far all of a live stream's streams have got: the one that is furthest behind says.</summary>
+    internal async Task<Head> ReadHeadAsync(IEnumerable<AddressSource> streams, CancellationToken ct, TimeSpan? pause = null)
     {
         try
         {
-            using var request = StreamSources.Request(address, headers);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-            if (Head.Read(response) is { } head) return head;
+            var heads = await Task.WhenAll(streams.Select(s => FragmentStream.ReadHeadAsync(http, s, ct, pause))).ConfigureAwait(false);
+            return heads.MinBy(h => h.Number)!;
         }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested)) { } // No connection, or no answer in time.
-        throw new ToolException("YouTube didn't say how far back this stream goes. Try again.");
+        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex))
+        {
+            throw new ToolException("YouTube didn't say how far back this stream goes. Try again.");
+        }
     }
 }

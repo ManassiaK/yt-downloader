@@ -242,13 +242,15 @@ public sealed class PieceFileTests : IDisposable
     public void A_section_is_looked_up_with_room_around_it()
     {
         var address = new StreamAddress("https://v", new Dictionary<string, string> { ["User-Agent"] = "UA", ["Accept"] = "x" });
-        var video = CutPlanner.PlaceProbeArgs(address, sound: false, new TimeRange(710, 2520));
-        Assert.Equal("700%+#1,2530%+#1,2580%+#1", video[Array.IndexOf(video, "-read_intervals") + 1]);
+        var video = CutPlanner.PlaceProbeArgs(address, sound: false, 2530);
+        Assert.Equal("2530%+#1", video[Array.IndexOf(video, "-read_intervals") + 1]);
         Assert.Equal("User-Agent: UA\r\nAccept: x\r\n", video[Array.IndexOf(video, "-headers") + 1]);
         Assert.Equal("v:0", video[Array.IndexOf(video, "-select_streams") + 1]);
         Assert.Equal("https://v", video[^1]);
-        var sound = CutPlanner.PlaceProbeArgs(address with { Headers = new Dictionary<string, string>() }, sound: true, new TimeRange(60, 90));
-        Assert.Equal("0%+#1,100%+#1,150%+#1", sound[Array.IndexOf(sound, "-read_intervals") + 1]);
+        var sound = CutPlanner.PlaceProbeArgs(address with { Headers = new Dictionary<string, string>() }, sound: true, 0);
+        Assert.Equal([700, 2530, 2580], CutPlanner.PlacesToFind(sound: false, new TimeRange(710, 2520)));
+        Assert.Equal([0, 100, 150], CutPlanner.PlacesToFind(sound: true, new TimeRange(60, 90)));
+        Assert.Equal("0%+#1", sound[Array.IndexOf(sound, "-read_intervals") + 1]);
         Assert.DoesNotContain("-headers", sound);
     }
 

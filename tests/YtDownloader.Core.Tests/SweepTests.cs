@@ -33,7 +33,8 @@ public sealed class SweepTests : IDisposable
         var output = Path.Combine(_dir, "saved");
         var info = new MediaInfo("x", "Stream", null, null, LiveState.IsLive, "https://x/live", null, [], []);
 
-        var error = await Record.ExceptionAsync(() => new LiveRecorder(new ToolPaths(recorder, "ffmpeg", "ffprobe"))
+        using var http = new HttpClient();
+        var error = await Record.ExceptionAsync(() => new LiveRecorder(new ToolPaths(recorder, "ffmpeg", "ffprobe"), http)
             .RunAsync(info, QualityPreference.Best, LiveStart.Now, output));
 
         var kept = Assert.Single(Directory.GetFiles(output, "rec.mp4", SearchOption.AllDirectories));

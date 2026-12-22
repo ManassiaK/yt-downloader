@@ -10,13 +10,16 @@ public enum LiveStart
     Beginning,
 }
 
-public sealed record LiveProgress(TimeSpan Elapsed, long Bytes);
+/// <param name="Behind">How far a recording from the start of the stream still is from what airs now, once that is known.</param>
+public sealed record LiveProgress(TimeSpan Elapsed, long Bytes, TimeSpan? Behind = null);
 
 /// <summary>
 /// Records a stream that is live right now. Stopping is the normal way to finish:
-/// yt-dlp is ended, and what it wrote so far is repackaged into a playable file.
+/// what was written so far is repackaged into a playable file. What airs from now on is recorded by
+/// yt-dlp. What aired already is fetched here, because yt-dlp fetches one fragment after the other,
+/// which with short fragments isn't even as fast as the stream itself.
 /// </summary>
-public sealed class LiveRecorder(ToolPaths tools)
+public sealed class LiveRecorder(ToolPaths tools, HttpClient http)
 {
     static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
 
@@ -33,12 +36,16 @@ public sealed class LiveRecorder(ToolPaths tools)
             var work = folder.FullName;
             var clock = Stopwatch.StartNew();
             using var pollStop = new CancellationTokenSource();
-            var poll = PollAsync(work, clock, progress, pollStop.Token);
+            LiveCatchUp? catchUp = null;
+            var poll = PollAsync(work, clock, () => catchUp, progress, pollStop.Token);
 
             ProcessResult? result = null;
+            Exception? problem = null;
             try
             {
-                result = await YtDlpRunner.RunAsync(tools, BuildArgs(tools, info.Url, quality, start, work), ct: stop).ConfigureAwait(false);
+                if (start == LiveStart.Beginning) catchUp = await OpenFromStartAsync(info.Url, quality, work, stop).ConfigureAwait(false);
+                if (catchUp is not null) problem = await catchUp.RunAsync(stop).ConfigureAwait(false);
+                else result = await YtDlpRunner.RunAsync(tools, BuildArgs(tools, info.Url, quality, start, work), ct: stop).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -48,6 +55,7 @@ public sealed class LiveRecorder(ToolPaths tools)
             {
                 await pollStop.CancelAsync().ConfigureAwait(false);
                 await poll.ConfigureAwait(false);
+                catchUp?.Dispose();
             }
 
             var names = Directory.GetFiles(work, "rec.*").Where(f => new FileInfo(f).Length > 0).Select(f => Path.GetFileName(f)!);
@@ -55,7 +63,7 @@ public sealed class LiveRecorder(ToolPaths tools)
             var inputs = PickInputs(names).Select(n => Path.Combine(work, n)).OrderByDescending(f => new FileInfo(f).Length).ToList();
             if (inputs.Count == 0)
             {
-                throw new ToolException(result is { ExitCode: not 0 }
+                throw problem ?? new ToolException(result is { ExitCode: not 0 }
                     ? ProcessRunner.LastErrorLine(result.StdErr)
                     : "Nothing was recorded.");
             }
@@ -64,8 +72,11 @@ public sealed class LiveRecorder(ToolPaths tools)
             try
             {
                 // A cover or title that is missing isn't worth a message about the recording.
-                await new Finisher(tools).RunAsync([.. inputs.Select(f => new FinishInput(f, ""))], FileLabels.For(info) with { Chapters = [] }, info.Thumbnail, work, built, CancellationToken.None).ConfigureAwait(false);
-                return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built), NoteFor(result));
+                var finisher = new Finisher(tools);
+                await finisher.RunAsync([.. inputs.Select(f => new FinishInput(f, ""))], FileLabels.For(info) with { Chapters = [] },
+                    info.Thumbnail is { } cover ? finisher.FetchCoverAsync(cover, work, CancellationToken.None) : null, work, built, CancellationToken.None).ConfigureAwait(false);
+                return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built),
+                    problem is null ? NoteFor(result) : ErrorText.Friendly(problem));
             }
             catch (Exception ex)
             {
@@ -74,6 +85,31 @@ public sealed class LiveRecorder(ToolPaths tools)
                 if (ex is not (ToolException or IOException or UnauthorizedAccessException)) throw;
                 throw new ToolException($"The recording couldn't be finished. Its raw files are kept in {work}");
             }
+        }
+    }
+
+    /// <summary>
+    /// Finds the streams of a live stream from its first fragment on. Null when YouTube doesn't offer
+    /// them in a way that can be fetched here; yt-dlp then gets to try its own.
+    /// </summary>
+    async Task<LiveCatchUp?> OpenFromStartAsync(string url, QualityPreference quality, string work, CancellationToken ct)
+    {
+        string[] fromStart = ["--live-from-start"];
+        try
+        {
+            var client = new YtDlpClient(tools);
+            var info = (await client.ProbeAsync(url, extraArgs: fromStart, ct: ct).ConfigureAwait(false)).Video;
+            if (info?.Live != LiveState.IsLive) return null;
+            var option = QualityCatalog.Resolve(QualityCatalog.Build(info), quality);
+            var formats = new[] { option.Video, option.Audio }.OfType<StreamFormat>().ToList();
+            var ids = formats.Select(f => f.Id).ToList();
+            var address = StreamSources.Renewing(c => StreamSources.GetAsync(tools, url, ids, c, fromStart), StreamSources.Usable(info.Addresses, ids));
+            return await LiveCatchUp.OpenAsync(http, formats.Select(f => (address(f.Id), Path.Combine(work, $"rec.f{f.Id}.{f.Ext}"))).ToList(),
+                async c => (await client.ProbeAsync(url, ct: c).ConfigureAwait(false)).Video?.Live == LiveState.IsLive, ct).ConfigureAwait(false);
+        }
+        catch (ToolException ex) when (!ErrorText.HitsEveryVideo(ex))
+        {
+            return null;
         }
     }
 
@@ -109,15 +145,23 @@ public sealed class LiveRecorder(ToolPaths tools)
         return [.. args];
     }
 
+    /// <summary>The size of a file as it is now. A folder's listing has an old one for a file that is being written.</summary>
+    static long SizeOf(FileInfo file)
+    {
+        file.Refresh();
+        return file.Exists ? file.Length : 0;
+    }
+
     /// <summary>Reports how long the recording runs and how much it holds, until stopped. Never fails: the recording matters more.</summary>
-    static async Task PollAsync(string work, Stopwatch clock, IProgress<LiveProgress>? progress, CancellationToken ct)
+    static async Task PollAsync(string work, Stopwatch clock, Func<LiveCatchUp?> catchUp, IProgress<LiveProgress>? progress, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
-            long bytes = 0;
-            try { bytes = new DirectoryInfo(work).EnumerateFiles().Sum(f => f.Length); }
+            var own = catchUp();
+            long bytes = own?.Bytes ?? 0;
+            try { if (own is null) bytes = new DirectoryInfo(work).EnumerateFiles().Sum(SizeOf); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // A file that came or went just then.
-            progress?.Report(new LiveProgress(clock.Elapsed, bytes));
+            progress?.Report(new LiveProgress(clock.Elapsed, bytes, own?.Behind));
             try { await Task.Delay(PollInterval, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
         }

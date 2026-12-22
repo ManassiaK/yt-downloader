@@ -54,7 +54,8 @@ public static class YtDlpJson
                     IsPremium: Num(f, "source_preference") >= 90 || (Str(f, "format_note")?.Contains("Premium", StringComparison.Ordinal) ?? false)));
                 // Saves asking yt-dlp for them again when the download starts.
                 if (id.Length > 0 && Str(f, "url") is { } url && url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                    addresses[id] = new StreamAddress(url, f.TryGetProperty("http_headers", out var h) ? StreamSources.ReadHeaders(h) : new Dictionary<string, string>());
+                    addresses[id] = new StreamAddress(url, f.TryGetProperty("http_headers", out var h) ? StreamSources.ReadHeaders(h) : new Dictionary<string, string>(),
+                        StreamAddress.ReadTime(Num(f, "available_at")));
             }
         }
 

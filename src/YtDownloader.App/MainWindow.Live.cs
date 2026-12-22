@@ -25,7 +25,8 @@ public partial class MainWindow
             if (!_recording) return;
             StatusText.Text = _cts!.IsCancellationRequested
                 ? "Stopping and saving…"
-                : $"Recording {Timecode.Format(p.Elapsed.TotalSeconds)} · {SizeText(p.Bytes)}";
+                : $"Recording {Timecode.Format(p.Elapsed.TotalSeconds)} · {SizeText(p.Bytes)}" + (p.Behind is { TotalSeconds: > 60 } behind
+                    ? $" · catching up, {Timecode.Format(Math.Round(behind.TotalSeconds))} behind live" : "");
         });
         try
         {

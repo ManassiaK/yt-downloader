@@ -118,16 +118,30 @@ public sealed class PieceFile : IDisposable
 
     /// <summary>Fetches what is still missing of a part.</summary>
     /// <param name="received">Told how many bytes came in, from several threads. Negative when they have to be fetched again.</param>
-    public Task FetchAsync(ByteRange part, Action<int>? received, CancellationToken ct)
+    public Task FetchAsync(ByteRange part, Action<int>? received, CancellationToken ct) => FetchAllAsync([(this, part)], received, ct);
+
+    /// <summary>
+    /// Fetches what is still missing of parts of several files. They share the connections, so none
+    /// is idle while the last pieces of one file come in.
+    /// </summary>
+    /// <param name="received">Told how many bytes came in, from several threads. Negative when they have to be fetched again.</param>
+    public static Task FetchAllAsync(IEnumerable<(PieceFile File, ByteRange Part)> parts, Action<int>? received, CancellationToken ct)
     {
-        List<int> missing;
-        lock (_lock) missing = [.. Pieces(part).Where(p => !_done.Contains(p))];
-        return Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = Connections, CancellationToken = ct }, async (piece, stop) =>
-        {
-            await ReadAsync(_http, _address, _pause, Start(piece), (int)Length(piece),
-                size => size == Size ? _file : throw new StreamChangedException(), received, stop).ConfigureAwait(false);
-            lock (_lock) _done.Add(piece);
-        });
+        var missing = parts.SelectMany(p => p.File.Missing(p.Part).Select(piece => (p.File, Piece: piece))).ToList();
+        return Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = Connections, CancellationToken = ct },
+            async (m, stop) => await m.File.FetchPieceAsync(m.Piece, received, stop).ConfigureAwait(false));
+    }
+
+    List<int> Missing(ByteRange part)
+    {
+        lock (_lock) return [.. Pieces(part).Where(p => !_done.Contains(p))];
+    }
+
+    async Task FetchPieceAsync(int piece, Action<int>? received, CancellationToken ct)
+    {
+        await ReadAsync(_http, _address, _pause, Start(piece), (int)Length(piece),
+            size => size == Size ? _file : throw new StreamChangedException(), received, ct).ConfigureAwait(false);
+        lock (_lock) _done.Add(piece);
     }
 
     static long Start(int piece) => (long)piece * PieceSize;

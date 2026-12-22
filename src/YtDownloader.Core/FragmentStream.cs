@@ -1,4 +1,7 @@
 using System.Buffers;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
 using System.Text.RegularExpressions;
 
 namespace YtDownloader.Core;
@@ -9,18 +12,27 @@ namespace YtDownloader.Core;
 /// that knows which time it holds, so any run of them, joined, can be cut and played.
 ///
 /// Measured: a fragment takes over a second to arrive, however small it is, so speed comes from
-/// asking for many at once. 16 at a time brought 10 a second, 32 brought 18 and 48 brought 25.
+/// asking for many at once. 16 at a time brought 12 a second, 32 brought 25 and 64 brought 45.
+/// Fragments that somebody else asked for lately come in at once. Then as many connections ask for
+/// hundreds a second, which YouTube refuses for a while, so there is a limit to that too.
 /// </summary>
 public sealed partial class FragmentStream
 {
-    public const int Connections = 32;
+    public const int Connections = 64;
+    /// <summary>How many fragments a second are asked for at most, by all downloads together. 80 a second still went well.</summary>
+    const int PerSecond = 60;
+    static readonly Lock Pacing = new();
+    static long s_nextTurn;
     const int BufferSize = 128 << 10;
+    /// <summary>How often a fragment that YouTube says it doesn't have is asked for.</summary>
+    const int MissingTries = 3;
 
     readonly HttpClient _http;
     readonly AddressSource _address;
     readonly string _path;
     readonly TimeSpan _pause;
     readonly Func<string, CancellationToken, Task<(double Start, double End)>>? _spanOf;
+    readonly ConcurrentDictionary<int, Lazy<Task<(double Start, double End)>>> _spans = new();
     double _usualLength = 5;
 
     FragmentStream(HttpClient http, AddressSource address, string path, TimeSpan? pause, Func<string, CancellationToken, Task<(double Start, double End)>>? spanOf)
@@ -34,7 +46,7 @@ public sealed partial class FragmentStream
     /// <summary>Opens the stream by fetching its first fragment, which comes with the number of the last one.</summary>
     /// <param name="path">What the fragments' files are called, before their numbers.</param>
     /// <param name="spanOf">Reads from a fragment's file the times at which it starts and ends.</param>
-    /// <param name="pause">How long to wait after a first failure; later waits are longer.</param>
+    /// <param name="pause">How long to wait after a first failure; later waits are longer. The time between requests goes by it too.</param>
     public static async Task<FragmentStream> OpenAsync(HttpClient http, AddressSource address, string path,
         Func<string, CancellationToken, Task<(double Start, double End)>> spanOf, CancellationToken ct, TimeSpan? pause = null)
     {
@@ -67,15 +79,27 @@ public sealed partial class FragmentStream
     public async Task<LiveSectionDownloader.Head?> FetchAsync(int number, Action<int>? received, CancellationToken ct)
     {
         if (Has(number)) return null;
+        for (int tries = 1; ; tries++)
+        {
+            try { return await FetchOnceAsync(number, received, ct).ConfigureAwait(false); }
+            catch (MissingFragmentException) when (tries < MissingTries) { await Task.Delay(_pause, ct).ConfigureAwait(false); }
+        }
+    }
+
+    async Task<LiveSectionDownloader.Head?> FetchOnceAsync(int number, Action<int>? received, CancellationToken ct)
+    {
+        await TakeTurnAsync(ct).ConfigureAwait(false);
         // What stopping a download leaves of this is recognized by ".temp." and not kept.
         var unfinished = $"{_path}.temp.sq{number}";
         var fetched = await VideoServer.AskAsync<Fetched>(_http, _address, _pause,
             address => StreamSources.Request(LiveSectionDownloader.PieceUrl(address.Url, number), address.Headers),
             async (response, read) =>
             {
+                var head = LiveSectionDownloader.Head.Read(response);
+                // With these the address works and it is the fragment that isn't there, so a new address won't help.
+                if (response.StatusCode == HttpStatusCode.NotFound && head is not null) throw new MissingFragmentException();
                 if (!response.IsSuccessStatusCode) return null;
                 // Every fragment comes with these. Without them this is something else, and it may be the whole video.
-                var head = LiveSectionDownloader.Head.Read(response);
                 if (head is null && MustProveFragments) throw new ToolException("This stream doesn't come in fragments.");
                 var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
                 try
@@ -98,15 +122,60 @@ public sealed partial class FragmentStream
         return fetched.Head;
     }
 
+    /// <summary>Waits until the next fragment may be asked for.</summary>
+    async Task TakeTurnAsync(CancellationToken ct)
+    {
+        long now = Stopwatch.GetTimestamp(), turn;
+        lock (Pacing)
+        {
+            turn = Math.Max(now, s_nextTurn);
+            s_nextTurn = turn + (long)(_pause.TotalSeconds * Stopwatch.Frequency / PerSecond);
+        }
+        if (turn > now) await Task.Delay(Stopwatch.GetElapsedTime(now, turn), ct).ConfigureAwait(false);
+    }
+
     /// <summary>What fetching a fragment tells, wrapped so that it can stand for "nothing yet".</summary>
     readonly record struct Fetched(LiveSectionDownloader.Head? Head);
 
-    /// <summary>The times at which a fragment starts and ends. It is fetched for that, and stays.</summary>
-    public async Task<(double Start, double End)> SpanAsync(int number, CancellationToken ct)
+    /// <summary>
+    /// The times at which a fragment starts and ends. It is fetched for that, and stays. Several can be
+    /// asked for at once, also when they turn out to be the same one.
+    /// </summary>
+    public Task<(double Start, double End)> SpanAsync(int number, CancellationToken ct) =>
+        _spans.GetOrAdd(number, n => new(() => ReadSpanAsync(n, ct))).Value;
+
+    async Task<(double Start, double End)> ReadSpanAsync(int number, CancellationToken ct)
     {
         if (_spanOf is null) throw new InvalidOperationException("The fragments of this stream can't be looked up by time.");
         await FetchAsync(number, null, ct).ConfigureAwait(false);
         return await _spanOf(FileOf(number), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Asks how far a stream has got by now. Trying again and new addresses are taken care of, and an
+    /// answer that isn't a fragment is good enough: every answer says this.
+    /// </summary>
+    internal static async Task<LiveSectionDownloader.Head> ReadHeadAsync(HttpClient http, AddressSource address, CancellationToken ct, TimeSpan? pause = null)
+    {
+        var fetched = await VideoServer.AskAsync<Fetched>(http, address, pause ?? TimeSpan.FromSeconds(1),
+            a => StreamSources.Request(a.Url, a.Headers),
+            (response, _) => Task.FromResult<Fetched?>(LiveSectionDownloader.Head.Read(response) is { } head ? new Fetched(head) : null), null, ct).ConfigureAwait(false);
+        return fetched.Head!;
+    }
+
+    /// <summary>Asks once whether YouTube still has a fragment, without fetching it.</summary>
+    internal async Task<bool> IsOfferedAsync(int number, CancellationToken ct)
+    {
+        var address = await _address(null, ct).ConfigureAwait(false);
+        using var request = StreamSources.Request(LiveSectionDownloader.PieceUrl(address.Url, number), address.Headers);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
+            return response.IsSuccessStatusCode;
+        }
+        catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { return false; }
     }
 
     /// <summary>Finds the fragment that holds a time: the last one when the stream ends before it.</summary>
@@ -135,14 +204,18 @@ public sealed partial class FragmentStream
         var joined = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20, useAsync: true);
         await using (joined.ConfigureAwait(false))
         {
-            for (int number = first; number <= last; number++)
-            {
-                var fragment = new FileStream(FileOf(number), FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, useAsync: true);
-                await using (fragment.ConfigureAwait(false)) await fragment.CopyToAsync(joined, ct).ConfigureAwait(false);
-                await joined.FlushAsync(ct).ConfigureAwait(false);
-                File.Delete(FileOf(number));
-            }
+            for (int number = first; number <= last; number++) await MoveIntoAsync(number, joined, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Adds a fragment to the end of a file, and deletes it once it is in there.</summary>
+    internal async Task MoveIntoAsync(int number, FileStream joined, CancellationToken ct)
+    {
+        // Without a buffer of its own: it is copied in large parts anyway, and there can be tens of thousands.
+        var fragment = new FileStream(FileOf(number), FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        await using (fragment.ConfigureAwait(false)) await fragment.CopyToAsync(joined, ct).ConfigureAwait(false);
+        await joined.FlushAsync(ct).ConfigureAwait(false);
+        File.Delete(FileOf(number));
     }
 
     [GeneratedRegex(@"\.sq\d+$")]
@@ -159,3 +232,6 @@ public sealed partial class FragmentStream
         foreach (var f in FilesIn(folder)) File.Delete(f);
     }
 }
+
+/// <summary>YouTube has no such fragment of a stream, though it does have the stream.</summary>
+public sealed class MissingFragmentException() : ToolException("YouTube doesn't have that part of the stream.");

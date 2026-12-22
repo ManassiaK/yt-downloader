@@ -12,6 +12,11 @@ static class VideoServer
     /// <summary>After this many refusals, new addresses won't help either.</summary>
     const int Refusals = 3;
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// How much longer than after a broken connection to wait when YouTube finds that it is asked too
+    /// much at once. Measured: it says so with a 401, and takes the same address again within a minute.
+    /// </summary>
+    const int SlowDown = 5;
 
     /// <summary>Reads more of an answer into the buffer. Gives 0 at its end.</summary>
     public delegate ValueTask<int> Reader(Memory<byte> buffer);
@@ -20,6 +25,8 @@ static class VideoServer
 
     /// <summary>For throwing when an answer ended before all of it had come.</summary>
     public static Exception BrokeOff() => new Broken();
+
+    static ToolException TooManyRequests() => new("HTTP Error 429: Too Many Requests");
 
     /// <param name="pause">How long to wait after a first failure; later waits are longer.</param>
     /// <param name="take">
@@ -38,6 +45,7 @@ static class VideoServer
         {
             int got = 0;
             HttpStatusCode? refused = null;
+            bool tooMuch = false;
             try
             {
                 // Runs out when nothing arrives for a while, not when an answer takes long.
@@ -51,7 +59,8 @@ static class VideoServer
                 catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
                 using (response)
                 {
-                    if (response.StatusCode == HttpStatusCode.TooManyRequests) throw new ToolException("HTTP Error 429: Too Many Requests");
+                    if (response.StatusCode == HttpStatusCode.TooManyRequests) throw TooManyRequests();
+                    if (tooMuch = response.StatusCode == HttpStatusCode.Unauthorized) throw new Broken();
                     Stream body;
                     try { body = await response.Content.ReadAsStreamAsync(quiet.Token).ConfigureAwait(false); }
                     catch (Exception ex) when (Failed(ex)) { throw new Broken(); }
@@ -77,8 +86,8 @@ static class VideoServer
             if (refused is not null) refusals++;
             // Counted apart, so that refusals after some broken connections still come to an end.
             if (refusals == Refusals || attempt == Attempts)
-                throw refused is null ? new ConnectionLostException() : new ToolException($"YouTube refused to send the video (HTTP {(int)refused}).");
-            await Task.Delay(pause * attempt, ct).ConfigureAwait(false);
+                throw tooMuch ? TooManyRequests() : refused is null ? new ConnectionLostException() : new ToolException($"YouTube refused to send the video (HTTP {(int)refused}).");
+            await Task.Delay(pause * (tooMuch ? attempt * SlowDown : attempt), ct).ConfigureAwait(false);
             // A server that keeps failing may work under another address. Without any connection, asking for one says so.
             if (refused is not null || attempt >= Refusals) address = await source(address, ct).ConfigureAwait(false);
         }

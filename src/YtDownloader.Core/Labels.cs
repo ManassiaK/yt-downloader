@@ -82,13 +82,14 @@ public sealed record FinishInput(string File, string Streams);
 public sealed class Finisher(ToolPaths tools)
 {
     /// <summary>Builds the file. Returns what is missing from it, or null: labels are never a reason to lose a download.</summary>
-    public async Task<string?> RunAsync(IReadOnlyList<FinishInput> inputs, FileLabels labels, string? coverUrl, string work, string built, CancellationToken ct)
+    /// <param name="coverComing">The cover that <see cref="FetchCoverAsync"/> is fetching. Null when the video has none.</param>
+    public async Task<string?> RunAsync(IReadOnlyList<FinishInput> inputs, FileLabels labels, Task<string?>? coverComing, string work, string built, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(inputs);
         ArgumentNullException.ThrowIfNull(labels);
-        var cover = coverUrl is null ? null : await FetchCoverAsync(coverUrl, work, ct).ConfigureAwait(false);
+        var cover = coverComing is null ? null : await coverComing.ConfigureAwait(false);
         if (cover is not null && await TryAsync(inputs, labels, cover, work, built, ct).ConfigureAwait(false)) return null;
-        if (await TryAsync(inputs, labels, null, work, built, ct).ConfigureAwait(false)) return coverUrl is null ? null : "the cover couldn't be added";
+        if (await TryAsync(inputs, labels, null, work, built, ct).ConfigureAwait(false)) return coverComing is null ? null : "the cover couldn't be added";
         var plain = await ProcessRunner.RunAsync(tools.Ffmpeg, Args(inputs, null, null, built), ct: ct).ConfigureAwait(false);
         if (plain.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(plain.StdErr));
         return "the title and cover couldn't be added";
@@ -129,8 +130,11 @@ public sealed class Finisher(ToolPaths tools)
         return [.. args];
     }
 
-    /// <summary>Saves the video's cover as a JPEG, because YouTube's WebP isn't shown by most players. Null when it can't be had.</summary>
-    async Task<string?> FetchCoverAsync(string url, string work, CancellationToken ct)
+    /// <summary>
+    /// Saves the video's cover as a JPEG, because YouTube's WebP isn't shown by most players. Null when
+    /// it can't be had. Meant to be started early, so that it is there by the time the streams are.
+    /// </summary>
+    public async Task<string?> FetchCoverAsync(string url, string work, CancellationToken ct)
     {
         var file = Path.Combine(work, "cover.jpg");
         if (File.Exists(file)) return file;

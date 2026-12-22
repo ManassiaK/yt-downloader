@@ -59,6 +59,32 @@ public static class CutPlanner
         return start >= 0 && end > start ? (start, end) : throw new ToolException("A part of the stream doesn't say which time it holds.");
     }
 
+    /// <summary>
+    /// ffprobe arguments that print the time and length of every packet of a small file. A WebM
+    /// fragment doesn't say how long it is, so what is in it has to.
+    /// </summary>
+    public static string[] PacketProbeArgs(string file) =>
+        ["-v", "error", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", file];
+
+    /// <summary>Reads from that the times at which a file starts and ends. Throws when they are missing.</summary>
+    public static (double Start, double End) ParsePackets(string packets)
+    {
+        ArgumentNullException.ThrowIfNull(packets);
+        double start = double.PositiveInfinity, last = double.NegativeInfinity, length = double.NaN;
+        int count = 0;
+        foreach (var line in packets.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            double time = Field(line, 0);
+            if (!double.IsFinite(time)) continue;
+            count++;
+            start = Math.Min(start, time);
+            if (time >= last) (last, length) = (time, Field(line, 1));
+        }
+        // A last picture without a length lasts as long as the others do on average.
+        if (!(length > 0)) length = count > 1 ? (last - start) / (count - 1) : 0;
+        return count > 0 && start >= 0 && last + length > start ? (start, last + length) : throw new ToolException("A part of the stream doesn't say which time it holds.");
+    }
+
     /// <summary>Throws when a cut starts too late or stops too early. A stream can be a little shorter than its video.</summary>
     public static void CheckComplete(string span, double start, double duration)
     {
@@ -94,19 +120,24 @@ public static class CutPlanner
     static double LeadIn(bool sound) => sound ? 300 : 10;
 
     /// <summary>
-    /// ffprobe arguments that print the time and place of the packets a seek lands on: one before the
-    /// section, and two after it, in case the keyframes are far apart.
+    /// The times to look up to find a section: one before it, and two after it, in case the keyframes
+    /// are far apart. Each takes a second or so, and they can be looked up at the same time.
     /// </summary>
-    public static string[] PlaceProbeArgs(StreamAddress address, bool sound, TimeRange range)
+    public static double[] PlacesToFind(bool sound, TimeRange range)
+    {
+        ArgumentNullException.ThrowIfNull(range);
+        return [Math.Max(0, range.Start - LeadIn(sound)), range.End + 10, range.End + 60];
+    }
+
+    /// <summary>ffprobe arguments that print the time and place of the packet that a seek to a time lands on.</summary>
+    public static string[] PlaceProbeArgs(StreamAddress address, bool sound, double time)
     {
         ArgumentNullException.ThrowIfNull(address);
-        ArgumentNullException.ThrowIfNull(range);
-        double[] times = [Math.Max(0, range.Start - LeadIn(sound)), range.End + 10, range.End + 60];
         string[] headers = address.Headers.Count == 0 ? [] : ["-headers", string.Concat(address.Headers.Select(h => $"{h.Key}: {h.Value}\r\n"))];
         return
         [
             "-v", "error", .. headers, "-select_streams", sound ? "a:0" : "v:0",
-            "-read_intervals", string.Join(',', times.Select(t => Timecode.ForTool(t) + "%+#1")),
+            "-read_intervals", Timecode.ForTool(time) + "%+#1",
             "-show_entries", "packet=pts_time,pos", "-of", "csv=p=0", address.Url,
         ];
     }

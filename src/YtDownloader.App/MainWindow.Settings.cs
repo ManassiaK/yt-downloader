@@ -20,7 +20,7 @@ public partial class MainWindow
         if (ToolsWithSignIn is not { } tools) return;
         _client = new YtDlpClient(tools);
         _downloader = new Downloader(tools, Http);
-        _recorder = new LiveRecorder(tools);
+        _recorder = new LiveRecorder(tools, Http);
     }
 
     /// <summary>Shows the saved choice in the list without treating it as a new choice.</summary>
