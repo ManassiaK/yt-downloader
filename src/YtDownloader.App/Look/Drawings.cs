@@ -233,34 +233,28 @@ public sealed class Cookie : FrameworkElement
 }
 
 /// <summary>
-/// Progress as a line that runs in waves up to where it has come, with the rest as a flat track behind it.
-/// Its measures and times are those of Google's (WavyProgressIndicator.kt).
+/// Progress as a line up to where it has come, with the rest as a paler track behind it.
+/// Its measures and times are those of Google's flat one (ProgressIndicator.kt).
 /// </summary>
-public sealed class Wave : FrameworkElement
+public sealed class ProgressTrack : FrameworkElement
 {
     /// <summary>The gap is between the middles of two round ends, so that 4 of it can be seen.</summary>
-    const double Thickness = 4, Crest = 3, Gap = 8;
-    /// <summary>How long a wave is while it is known how far it is, and while it isn't. It moves by one in a second.</summary>
-    const double Length = 40, ShortLength = 20;
+    const double Thickness = 4, Gap = 8;
     const int Follows = 500;
     /// <summary>Seconds until the two pieces that show that something is going on start over.</summary>
     const double Round = 1.75;
 
-    public static readonly DependencyProperty ValueProperty = Register(nameof(Value), 0.0, (o, _) => ((Wave)o).Follow());
-    public static readonly DependencyProperty IsIndeterminateProperty = Register(nameof(IsIndeterminate), false, (o, _) => ((Wave)o).Move());
-    public static readonly DependencyProperty IsStillProperty = Register(nameof(IsStill), false, (o, _) => ((Wave)o).Move());
+    public static readonly DependencyProperty ValueProperty = Register(nameof(Value), 0.0, (o, _) => ((ProgressTrack)o).Follow());
+    public static readonly DependencyProperty IsIndeterminateProperty = Register(nameof(IsIndeterminate), false, (o, _) => ((ProgressTrack)o).Move());
+    public static readonly DependencyProperty IsStillProperty = Register(nameof(IsStill), false, (o, _) => ((ProgressTrack)o).Move());
     public static readonly DependencyProperty LineProperty = Register<Brush?>(nameof(Line), null);
     public static readonly DependencyProperty TrackProperty = Register<Brush?>(nameof(Track), null);
     static readonly DependencyProperty ShownProperty = Register("Shown", 0.0);
     static readonly DependencyProperty TimeProperty = Register("Time", 0.0);
-    /// <summary>How high the waves are, from 0 to 1.</summary>
-    static readonly DependencyProperty SwellProperty = Register("Swell", 0.0, (o, e) => { if (e.NewValue is 0.0) ((Wave)o).Move(); });
-    /// <summary>How often a second it is drawn, or 0 while it lies still.</summary>
-    int _rate;
-    bool _isHigh;
+    bool _runs;
     Window? _window;
 
-    public Wave()
+    public ProgressTrack()
     {
         IsVisibleChanged += (_, _) => Move();
         Loaded += (_, _) => Watch(Window.GetWindow(this));
@@ -273,11 +267,7 @@ public sealed class Wave : FrameworkElement
     public Brush? Line { get => (Brush?)GetValue(LineProperty); set => SetValue(LineProperty, value); }
     public Brush? Track { get => (Brush?)GetValue(TrackProperty); set => SetValue(TrackProperty, value); }
 
-    void Follow()
-    {
-        Motion.Curve(this, ShownProperty, null, Math.Clamp(Value, 0, 1), IsVisible ? Follows : 0, Motion.Linear);
-        Move();
-    }
+    void Follow() => Motion.Curve(this, ShownProperty, null, Math.Clamp(Value, 0, 1), IsVisible ? Follows : 0, Motion.Linear);
 
     /// <summary>What is in a window still counts as visible while the window is minimised, which can be for a whole download.</summary>
     void Watch(Window? window)
@@ -290,78 +280,56 @@ public sealed class Wave : FrameworkElement
 
     void Window_StateChanged(object? sender, EventArgs e) => Move();
 
-    /// <summary>The line lies flat near its beginning and its end.</summary>
-    void Swell()
-    {
-        bool high = !IsStill && Value is > 0.1 and < 0.95;
-        if (high == _isHigh) return;
-        _isHigh = high;
-        Motion.Curve(this, SwellProperty, null, high ? 1 : 0, IsVisible ? Follows : 0, high ? Motion.Standard : Motion.Accelerate);
-    }
-
+    /// <summary>Only what shows that something is going on moves by itself.</summary>
     void Move()
     {
-        Swell();
-        bool seen = IsVisible && _window is not { WindowState: WindowState.Minimized } && Motion.IsOn;
-        // A wave runs for as long as a download does, and half the usual number of pictures looks no different.
-        int rate = !seen ? 0 : IsIndeterminate ? (IsStill ? 0 : 60) : _isHigh || (double)GetValue(SwellProperty) > 0 ? 30 : 0;
-        if (rate == _rate) return;
-        _rate = rate;
-        var clock = rate == 0 ? null : Motion.Clock();
-        if (clock is not null) Timeline.SetDesiredFrameRate(clock, rate);
-        BeginAnimation(TimeProperty, clock);
+        bool runs = IsIndeterminate && !IsStill && IsVisible && _window is not { WindowState: WindowState.Minimized } && Motion.IsOn;
+        if (runs == _runs) return;
+        _runs = runs;
+        BeginAnimation(TimeProperty, runs ? Motion.Clock() : null);
     }
 
     protected override void OnRender(DrawingContext drawingContext)
     {
         ArgumentNullException.ThrowIfNull(drawingContext);
-        double left = Thickness / 2, width = ActualWidth - Thickness, middle = ActualHeight / 2, time = (double)GetValue(TimeProperty);
+        double left = Thickness / 2, width = ActualWidth - Thickness, middle = ActualHeight / 2;
         if (width <= 0) return;
         Pen line = RoundPen(Line), track = RoundPen(Track);
-        // How far the flat track has been drawn. Every piece of the line pushes it on.
-        double flat = left;
-        void Piece(double from, double to, double length, double height)
+        // How far the track has been drawn. Every piece of the line pushes it on.
+        double done = left;
+        void Piece(double from, double to)
         {
             double start = left + from * width, end = left + to * width;
             if (end - start < 0.5) return;
-            if (start - Gap > flat) drawingContext.DrawLine(track, new Point(flat, middle), new Point(start - Gap, middle));
-            flat = Math.Max(flat, end + Gap);
-            var shape = new StreamGeometry();
-            using (var draw = shape.Open())
-            {
-                Point At(double x) => new(x, middle + height * Math.Sin((x / length - time) * 2 * Math.PI));
-                draw.BeginFigure(At(start), false, false);
-                for (double x = start + 1.5; x < end; x += 1.5) draw.LineTo(At(x), true, true);
-                draw.LineTo(At(end), true, true);
-            }
-            shape.Freeze();
-            drawingContext.DrawGeometry(null, line, shape);
+            if (start - Gap > done) drawingContext.DrawLine(track, new Point(done, middle), new Point(start - Gap, middle));
+            done = Math.Max(done, end + Gap);
+            drawingContext.DrawLine(line, new Point(start, middle), new Point(end, middle));
         }
-        if (!IsIndeterminate) Piece(0, (double)GetValue(ShownProperty), Length, Crest * (double)GetValue(SwellProperty));
-        else if (_rate == 0) Piece(0.35, 0.65, ShortLength, Crest);
+        if (!IsIndeterminate) Piece(0, (double)GetValue(ShownProperty));
+        else if (!_runs) Piece(0.35, 0.65);
         else
         {
             // Two pieces run through it one after the other, the front of each ahead of its back.
-            double at = time % Round;
+            double at = (double)GetValue(TimeProperty) % Round;
             double Reached(double begin, double lasts) => Motion.Accelerate.GetSplineProgress(Math.Clamp((at - begin) / lasts, 0, 1));
-            Piece(Reached(0.9, 0.85), Reached(0.65, 0.85), ShortLength, Crest);
-            Piece(Reached(0.25, 1), Reached(0, 1), ShortLength, Crest);
+            Piece(Reached(0.9, 0.85), Reached(0.65, 0.85));
+            Piece(Reached(0.25, 1), Reached(0, 1));
         }
-        if (flat >= left + width) return;
-        drawingContext.DrawLine(track, new Point(flat, middle), new Point(left + width, middle));
+        if (done >= left + width) return;
+        drawingContext.DrawLine(track, new Point(done, middle), new Point(left + width, middle));
         // A dot marks where it will be done.
         if (!IsIndeterminate) drawingContext.DrawEllipse(Line, null, new Point(left + width, middle), Thickness / 2, Thickness / 2);
     }
 
     static Pen RoundPen(Brush? brush)
     {
-        var pen = new Pen(brush, Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
+        var pen = new Pen(brush, Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
         if (pen.CanFreeze) pen.Freeze();
         return pen;
     }
 
     static DependencyProperty Register<T>(string name, T value, PropertyChangedCallback? changed = null) =>
-        DependencyProperty.Register(name, typeof(T), typeof(Wave), new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender, changed));
+        DependencyProperty.Register(name, typeof(T), typeof(ProgressTrack), new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender, changed));
 }
 
 /// <summary>

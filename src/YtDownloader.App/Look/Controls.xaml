@@ -483,8 +483,8 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ProgressBar">
-                    <local:Wave Line="{TemplateBinding Foreground}" Track="{TemplateBinding Background}" Value="{TemplateBinding Value}"
-                                IsIndeterminate="{TemplateBinding IsIndeterminate}" IsStill="{TemplateBinding local:Ui.IsStill}" />
+                    <local:ProgressTrack Line="{TemplateBinding Foreground}" Track="{TemplateBinding Background}" Value="{TemplateBinding Value}"
+                                         IsIndeterminate="{TemplateBinding IsIndeterminate}" IsStill="{TemplateBinding local:Ui.IsStill}" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
