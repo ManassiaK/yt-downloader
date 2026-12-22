@@ -4,7 +4,7 @@ A Windows program that downloads all of a YouTube video or livestream, or only a
 
 - Streams are fetched over many connections at once, and of a section only the part of the video that holds it. That also goes for a live stream that has just ended, which YouTube serves in thousands of small fragments for some hours.
 - Recording a live stream from its start fetches what already aired the same way, many times faster than it aired, and then goes on with what airs.
-- Downloads go into a queue that can be paused and resumed, also after closing the app. A failed download can be retried, also after closing the app, and continues from what it already has.
+- Downloads go into a queue that can be paused and resumed, also after closing the app. A failed download can be retried in the same way, and continues from what it already has.
 - Long playlists are downloaded with a short wait between videos, so that YouTube doesn't block them. If it does, or the connection drops or the disk is full, the queue pauses itself instead of failing every video.
 - Saved files carry the video's title, channel, date, link, chapters and cover image.
 - A Windows notification says when the queue is finished, unless the window is in use.
@@ -16,7 +16,7 @@ It is a window on top of [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [ffmpeg]
 
 - `src/YtDownloader.Core` - the engine: reads a link, lists streams, builds and runs downloads. No window code.
 - `src/YtDownloader.App` - the WPF window.
-- `tests/YtDownloader.Core.Tests` - engine tests. They use saved yt-dlp output and never call YouTube. The ones that cut a real video need ffmpeg and are skipped without it.
+- `tests/YtDownloader.Core.Tests` - engine tests. They use stand-ins for YouTube and the helper programs, and never go online. The ones that cut a real video need ffmpeg and are skipped without it.
 - `tools/` - yt-dlp.exe for local development. Not committed.
 
 ## Install
