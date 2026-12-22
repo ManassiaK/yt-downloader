@@ -14,7 +14,8 @@ jobs:
   release:
     runs-on: windows-latest
     env:
-      VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.1' }}
+      # Not called VERSION: MSBuild would take that for the version of what it builds.
+      TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'v0.0.1' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -23,7 +24,7 @@ jobs:
       - run: dotnet test YtDownloader.slnx -c Release
       - name: Build the app and its installer
         shell: pwsh
-        run: ./installer/build.ps1 -Version $env:VERSION.TrimStart('v')
+        run: ./installer/build.ps1 -Version $env:TAG.TrimStart('v')
       - name: Install and uninstall it once
         shell: pwsh
         run: |
@@ -31,7 +32,7 @@ jobs:
           $setup = Start-Process artifacts\YtDownloader-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES' -Wait -PassThru
           if ($setup.ExitCode) { throw "The installer ended with $($setup.ExitCode)" }
           $version = (Get-Item "$app\YtDownloader.App.exe").VersionInfo.ProductVersion
-          if (-not $version.StartsWith($env:VERSION.TrimStart('v'))) { throw "Version $version was installed" }
+          if (-not $version.StartsWith($env:TAG.TrimStart('v'))) { throw "Version $version was installed" }
           Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES' -Wait
           foreach ($i in 1..20) { if (Test-Path "$app\YtDownloader.App.exe") { Start-Sleep 1 } }
           if (Test-Path "$app\YtDownloader.App.exe") { throw 'The app is still there after uninstalling' }
@@ -41,4 +42,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:VERSION (Get-ChildItem artifacts -File) --title $env:VERSION --generate-notes
+        run: gh release create $env:TAG (Get-ChildItem artifacts -File) --title $env:TAG --generate-notes
