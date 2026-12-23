@@ -4,6 +4,7 @@ using System.Text.Json;
 namespace YtDownloader.Core;
 
 /// <summary>The choices the app remembers between runs.</summary>
+/// <param name="SignIn">"firefox" to use the sign-in from there. Older versions knew other browsers and files, which no longer count.</param>
 /// <param name="Theme">"light" or "dark" when that was chosen in the app, or null to follow Windows.</param>
 /// <param name="PutOff">The new version that "Later" was pressed for, which isn't offered again by itself.</param>
 public sealed record AppSettings(string? Folder = null, string? SignIn = null, string? Theme = null, string? PutOff = null)
@@ -40,6 +41,18 @@ public sealed record AppSettings(string? Folder = null, string? SignIn = null, s
         {
             // Not being able to remember a setting shouldn't stop a download.
         }
+    }
+
+    /// <summary>
+    /// Up to version 1.0.2 the app could sign in to YouTube with a copy of a cookies file, which a crash
+    /// could leave behind. Whoever has such a file can use the account, so it doesn't stay on the PC.
+    /// </summary>
+    public static void DeleteOldSignIn(string? directory = null)
+    {
+        directory = Path.Combine(directory ?? DataDirectory, "sign-in");
+        try { if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true); }
+        // The next start tries again.
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
 
@@ -86,39 +99,5 @@ public static class ErrorLog
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-    }
-}
-
-/// <summary>
-/// How yt-dlp signs in to YouTube, for Premium quality and members-only or age-restricted videos.
-/// The app never sees a password: yt-dlp reads the cookies of a browser that is already signed in,
-/// or a cookies file the user exported.
-/// </summary>
-public static class SignIn
-{
-    static readonly string[] BrowserNames = ["firefox", "chrome", "edge", "brave", "opera", "vivaldi"];
-
-    public static IReadOnlyList<string> Browsers => BrowserNames;
-
-    static bool IsBrowser(string? choice) => choice is not null && BrowserNames.Contains(choice, StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>True when the saved choice is a cookies file rather than a browser.</summary>
-    public static bool IsFile(string? choice) => !string.IsNullOrWhiteSpace(choice) && !IsBrowser(choice);
-
-    /// <summary>Chrome and its relatives lock their cookies on Windows, which often keeps yt-dlp out. Firefox doesn't.</summary>
-    public static bool IsChromium(string choice) => IsBrowser(choice) && !choice.Equals("firefox", StringComparison.OrdinalIgnoreCase);
-
-    public static string BrowserName(string browser)
-    {
-        ArgumentException.ThrowIfNullOrEmpty(browser);
-        return char.ToUpperInvariant(browser[0]) + browser[1..].ToLowerInvariant();
-    }
-
-    /// <summary>Turns the saved choice (a browser name, a cookies file path, or nothing) into yt-dlp arguments.</summary>
-    public static string[] ToArgs(string? choice)
-    {
-        if (string.IsNullOrWhiteSpace(choice)) return [];
-        if (IsBrowser(choice)) return ["--cookies-from-browser", choice.ToLowerInvariant()];
-        return ["--cookies", choice];
     }
 }

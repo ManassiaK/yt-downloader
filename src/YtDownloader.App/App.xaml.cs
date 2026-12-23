@@ -23,6 +23,7 @@ public partial class App : Application
             ErrorLog.Write(args.Exception);
             args.SetObserved();
         };
+        AppSettings.DeleteOldSignIn();
         Theme.Start(AppSettings.Load().Theme);
         base.OnStartup(e);
     }

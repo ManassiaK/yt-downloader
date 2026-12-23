@@ -51,7 +51,7 @@ public sealed class YtDlpClient(ToolPaths tools)
             .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8",
             "--flat-playlist", wholePlaylist ? "--yes-playlist" : "--no-playlist", .. extraArgs ?? [], "-J", url,
         ];
-        var result = await YtDlpRunner.RunAsync(tools, args, ct: ct).ConfigureAwait(false);
+        var result = await ProcessRunner.RunAsync(tools.YtDlp, args, ct: ct).ConfigureAwait(false);
         if (result.ExitCode != 0 || string.IsNullOrWhiteSpace(result.StdOut))
             throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
         return YtDlpJson.Parse(result.StdOut);
@@ -343,7 +343,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         // Streams that were finished before a pause aren't reported again.
         long finishedFiles = Directory.GetFiles(folder).Where(f => !f.EndsWith(".part", StringComparison.OrdinalIgnoreCase)).Sum(f => new FileInfo(f).Length);
         long lastDownloaded = 0, lastTotal = 0;
-        var result = await YtDlpRunner.RunAsync(tools, args, line =>
+        var result = await ProcessRunner.RunAsync(tools.YtDlp, args, line =>
         {
             if (ProgressLine.TryParse(line) is not { } p) return;
             if (p.Downloaded < lastDownloaded) finishedFiles += lastTotal;
@@ -353,7 +353,7 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
                 ? Math.Min(1, (finishedFiles + p.Downloaded) / (double)expected) * DownloadShare
                 : null;
             progress?.Report(new DownloadProgress(DownloadStage.Downloading, fraction, p.Speed, p.Eta));
-        }, ct).ConfigureAwait(false);
+        }, ct: ct).ConfigureAwait(false);
         if (result.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(result.StdErr));
     }
 
@@ -408,9 +408,8 @@ public sealed class Downloader(ToolPaths tools, HttpClient http)
         for (int attempt = 1; ; attempt++)
         {
             ProcessResult result;
-            try { result = await YtDlpRunner.RunAsync(tools, Subtitles.Args(tools, url, track, folder), ct: ct).ConfigureAwait(false); }
-            // Lending yt-dlp the cookies file can fail too, when another program is writing it.
-            catch (Exception ex) when (ex is ToolException or IOException or UnauthorizedAccessException) { return (null, "subtitles couldn't be fetched"); }
+            try { result = await ProcessRunner.RunAsync(tools.YtDlp, Subtitles.Args(tools, url, track, folder), ct: ct).ConfigureAwait(false); }
+            catch (ToolException) { return (null, "subtitles couldn't be fetched"); }
             if (Directory.GetFiles(folder, "subs.*json3").FirstOrDefault() is { } file) return (file, null);
             bool tooMany = result.StdErr.Contains("429", StringComparison.Ordinal);
             if (attempt == Attempts || !tooMany) return (null, tooMany ? "YouTube refused the subtitles for now" : "subtitles couldn't be fetched");

@@ -59,7 +59,7 @@ public static class StreamSources
             .. tools.YtDlpBase, "--no-warnings", "--encoding", "utf-8", "--no-playlist", .. extraArgs ?? [],
             "-f", string.Join(',', formatIds), "--print", "%(format_id)s\t%(url)s\t%(http_headers)j\t%(available_at)s", url,
         ];
-        var probe = await YtDlpRunner.RunAsync(tools, args, ct: ct).ConfigureAwait(false);
+        var probe = await ProcessRunner.RunAsync(tools.YtDlp, args, ct: ct).ConfigureAwait(false);
         if (probe.ExitCode != 0) throw new ToolException(ProcessRunner.LastErrorLine(probe.StdErr));
         return Parse(probe.StdOut);
     }

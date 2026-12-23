@@ -45,7 +45,7 @@ public sealed class LiveRecorder(ToolPaths tools, HttpClient http)
             {
                 if (start == LiveStart.Beginning) catchUp = await OpenFromStartAsync(info.Url, quality, work, stop).ConfigureAwait(false);
                 if (catchUp is not null) problem = await catchUp.RunAsync(stop).ConfigureAwait(false);
-                else result = await YtDlpRunner.RunAsync(tools, BuildArgs(tools, info.Url, quality, start, work), ct: stop).ConfigureAwait(false);
+                else result = await ProcessRunner.RunAsync(tools.YtDlp, BuildArgs(tools, info.Url, quality, start, work), ct: stop).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -76,7 +76,7 @@ public sealed class LiveRecorder(ToolPaths tools, HttpClient http)
                 await finisher.RunAsync([.. inputs.Select(f => new FinishInput(f, ""))], FileLabels.For(info) with { Chapters = [] },
                     info.Thumbnail is { } cover ? finisher.FetchCoverAsync(cover, work, CancellationToken.None) : null, work, built, CancellationToken.None).ConfigureAwait(false);
                 return new DownloadResult(FileNames.Publish(outputDirectory, FileNames.Build(info.Title, null), built),
-                    problem is null ? NoteFor(result) : ErrorText.Friendly(problem));
+                    problem is null ? NoteFor(result, tools.FirefoxSignIn) : ErrorText.Friendly(problem, tools.FirefoxSignIn));
             }
             catch (Exception ex)
             {
@@ -117,8 +117,8 @@ public sealed class LiveRecorder(ToolPaths tools, HttpClient http)
     /// What to tell the user about a recording that was saved although yt-dlp failed partway.
     /// A null result means the user stopped it, which is the normal way to finish.
     /// </summary>
-    public static string? NoteFor(ProcessResult? result) =>
-        result is { ExitCode: not 0 } ? ErrorText.Friendly(ProcessRunner.LastErrorLine(result.StdErr)) : null;
+    public static string? NoteFor(ProcessResult? result, bool signedIn = false) =>
+        result is { ExitCode: not 0 } ? ErrorText.Friendly(ProcessRunner.LastErrorLine(result.StdErr), signedIn) : null;
 
     /// <summary>
     /// Chooses what to save from yt-dlp's output files. A joined file holds everything; otherwise

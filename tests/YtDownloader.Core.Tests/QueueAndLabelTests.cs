@@ -127,8 +127,7 @@ public sealed class QueueAndLabelTests : IDisposable
     [InlineData("ERROR: [youtube] abc: Unable to download API page: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)", "YouTube has had too many requests")]
     [InlineData("ERROR: [youtube] abc: Unable to download API page: HTTPSConnection(host='www.youtube.com', port=443): Failed to resolve 'www.youtube.com' ([Errno 11001] getaddrinfo failed)", "There's no connection")]
     [InlineData("ERROR: unable to write data: [Errno 28] No space left on device", "The disk is full.")]
-    [InlineData("ERROR: could not find firefox cookies database in 'C:/x'", "The sign-in couldn't be read.")]
-    [InlineData("Your cookies file is missing. Pick it again under Sign in.", "Your cookies file is missing.")]
+    [InlineData("ERROR: could not find firefox cookies database in 'C:/x'", "Couldn't read the sign-in from Firefox.")]
     [InlineData("Couldn't start yt-dlp.exe. Check that it's installed.", "Couldn't start yt-dlp.exe.")]
     public void A_cause_that_hits_every_video_stops_the_queue(string message, string shown)
     {

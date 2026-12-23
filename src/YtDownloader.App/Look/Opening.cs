@@ -6,7 +6,7 @@ using System.Windows.Threading;
 namespace YtDownloader.App;
 
 /// <summary>
-/// Holds what comes up over the window: a menu, a tip, the sign-in card. It grows out of the side it belongs to
+/// Holds what comes up over the window: a menu, a tip, the offer of a new version. It grows out of the side it belongs to
 /// while it fades in, and goes back the same way.
 /// </summary>
 public sealed class Unfold : Decorator

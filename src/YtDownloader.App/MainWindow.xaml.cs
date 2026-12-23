@@ -80,9 +80,8 @@ public partial class MainWindow : Window
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "YT Downloader")
             : _settings.Folder;
         ShowFolder();
-        AddSignIns();
-        ShowSignIn();
         ShowTheme();
+        MoreMenu.CustomPopupPlacementCallback = PlaceMoreMenu;
         Theme.Changed += ShowTheme;
         QualityList.ItemsSource = _qualities;
         PlaylistList.ItemsSource = _rows;
@@ -326,7 +325,7 @@ public partial class MainWindow : Window
         DirectoryNotFoundException => "Can't reach the save folder. Check that its drive is connected, then try again.",
         OperationCanceledException => "There was no answer in time. Check your connection and try again.",
         System.Text.Json.JsonException => "YouTube's answer couldn't be read. Try again.",
-        ToolException or ArgumentException or IOException or UnauthorizedAccessException => ErrorText.Friendly(ex, _settings.SignIn),
+        ToolException or ArgumentException or IOException or UnauthorizedAccessException => ErrorText.Friendly(ex, _tools?.FirefoxSignIn == true),
         _ => Unexpected(ex),
     };
 

@@ -19,12 +19,18 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Name, new version, light or dark, sign-in -->
+        <!-- Name, new version, light or dark, and a menu for what is rarely needed -->
         <DockPanel Grid.ColumnSpan="2" Margin="24,8,16,0">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                 <Button x:Name="UpdateButton" Content="Update" Margin="0,0,8,0" Visibility="Collapsed" local:Ui.Icon="{StaticResource IconDownload}" Click="Update_Click" />
-                <Button x:Name="ThemeButton" Style="{StaticResource IconButton}" Margin="0,0,8,0" Click="Theme_Click" />
-                <Button x:Name="AccountButton" Content="Sign in" local:Ui.Icon="{StaticResource IconAccountCircle}" ToolTip="Which YouTube account to download with" Click="Account_Click" />
+                <Button x:Name="ThemeButton" Style="{StaticResource IconButton}" Click="Theme_Click" />
+                <Button x:Name="MoreButton" Style="{StaticResource IconButton}" local:Ui.Icon="{StaticResource IconMoreVert}" ToolTip="More" AutomationProperties.Name="More" ContextMenuService.IsEnabled="False" Click="More_Click">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="MoreMenu" Placement="Custom" RenderTransformOrigin="1,0" Closed="MoreMenu_Closed">
+                            <MenuItem x:Name="FirefoxChoice" Style="{StaticResource SwitchItem}" Header="Firefox sign-in" Width="340" Click="Firefox_Click" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
             </StackPanel>
             <Grid Width="36" Height="36" Margin="0,0,12,0">
                 <local:Cookie Fill="{DynamicResource Primary}" />
@@ -546,34 +552,6 @@
                 </StackPanel>
             </Grid>
         </local:Unfold>
-
-        <!-- Which account to use, over the window -->
-        <Grid x:Name="SignInLayer" Grid.RowSpan="6" Grid.ColumnSpan="2" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle" PreviewKeyDown="SignInLayer_KeyDown">
-            <Border x:Name="SignInScrim" Background="{DynamicResource Scrim}" Opacity="0" MouseLeftButtonDown="SignInLayer_MouseDown" />
-            <local:Unfold x:Name="SignInCard" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,56,16,16" RenderTransformOrigin="1,0">
-                <Border Width="380" CornerRadius="28" Background="{DynamicResource Menu}" BorderBrush="{DynamicResource Edge}" BorderThickness="1" Padding="16,20,16,18">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <StackPanel>
-                            <DockPanel Margin="8,0,0,0">
-                                <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" local:Ui.Icon="{StaticResource IconClose}" ToolTip="Close" AutomationProperties.Name="Close" Click="SignInClose_Click" />
-                                <TextBlock Text="YouTube sign-in" FontSize="20" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <TextBlock Text="Download with the account you're signed in to in one of your browsers." Foreground="{DynamicResource Quiet}" TextWrapping="Wrap" LineHeight="20" Margin="8,6,8,14" />
-                            <StackPanel x:Name="SignInList">
-                                <StackPanel.Resources>
-                                    <Style TargetType="RadioButton" BasedOn="{StaticResource {x:Type RadioButton}}">
-                                        <Setter Property="Background" Value="{DynamicResource Field}" />
-                                        <Setter Property="MinHeight" Value="46" />
-                                        <Setter Property="Padding" Value="18,8" />
-                                    </Style>
-                                </StackPanel.Resources>
-                            </StackPanel>
-                            <TextBlock x:Name="SignInHint" Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="18" Margin="8,12,8,0" />
-                        </StackPanel>
-                    </ScrollViewer>
-                </Border>
-            </local:Unfold>
-        </Grid>
 
         <!-- Darkens the window behind a question -->
         <Border x:Name="Shade" Grid.RowSpan="6" Grid.ColumnSpan="2" Background="{DynamicResource Scrim}" Opacity="0" IsHitTestVisible="False" />

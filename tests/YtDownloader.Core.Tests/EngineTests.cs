@@ -241,19 +241,15 @@ public class EngineTests
     }
 
     [Fact]
-    public void Sign_in_choice_becomes_yt_dlp_arguments()
+    public void Every_yt_dlp_call_names_the_runtime_and_the_sign_in()
     {
-        Assert.Empty(SignIn.ToArgs(null));
-        Assert.Empty(SignIn.ToArgs(" "));
-        Assert.Equal(["--cookies-from-browser", "firefox"], SignIn.ToArgs("Firefox"));
-        Assert.Equal(["--cookies", @"C:\x\cookies.txt"], SignIn.ToArgs(@"C:\x\cookies.txt"));
-
         var tools = new ToolPaths("yt-dlp", "ffmpeg", "ffprobe", "deno");
         Assert.Equal(["--js-runtimes", "deno"], tools.YtDlpBase);
-        Assert.Equal(["--js-runtimes", "deno", "--cookies-from-browser", "edge"], (tools with { SignInChoice = "edge" }).YtDlpBase);
+        var signedIn = tools with { FirefoxSignIn = true };
+        Assert.Equal(["--js-runtimes", "deno", "--cookies-from-browser", "firefox"], signedIn.YtDlpBase);
 
-        var live = LiveRecorder.BuildArgs(tools with { SignInChoice = "firefox" }, "https://x", QualityPreference.Best, LiveStart.Now, "w");
-        Assert.Equal("firefox", live[Array.IndexOf(live, "--cookies-from-browser") + 1]);
+        var live = LiveRecorder.BuildArgs(signedIn, "https://x", QualityPreference.Best, LiveStart.Now, "w");
+        Assert.Equal(signedIn.YtDlpBase, live[..4]);
         Assert.Equal("https://x", live[^1]);
     }
 

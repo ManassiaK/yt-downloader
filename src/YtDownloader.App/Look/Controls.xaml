@@ -390,7 +390,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContextMenu">
-                    <local:Unfold IsShown="True">
+                    <local:Unfold IsShown="True" RenderTransformOrigin="{TemplateBinding RenderTransformOrigin}">
                         <ContentControl Template="{StaticResource MenuShape}" Focusable="False">
                             <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Cycle" />
                         </ContentControl>
@@ -413,6 +413,35 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="Shape" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- Something in a menu that is on or off. The menu stays open, so that the switch is seen to move. -->
+    <Style x:Key="SwitchItem" TargetType="MenuItem">
+        <Setter Property="Foreground" Value="{DynamicResource Text}" />
+        <Setter Property="IsCheckable" Value="True" />
+        <Setter Property="StaysOpenOnClick" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="MenuItem">
+                    <local:Surface Corner="12" PressedCorner="12" IsLit="{TemplateBinding IsHighlighted}">
+                        <DockPanel Margin="16,10,12,12">
+                            <local:SwitchMark x:Name="Mark" DockPanel.Dock="Right" IsOn="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}}" IsPressed="{TemplateBinding IsPressed}" Line="{DynamicResource Outline}" Back="{DynamicResource Field}"
+                                              Main="{DynamicResource Primary}" OnMain="{DynamicResource OnPrimary}" Margin="16,0,0,0" VerticalAlignment="Center" />
+                            <StackPanel VerticalAlignment="Center">
+                                <ContentPresenter x:Name="Words" ContentSource="Header" />
+                                <TextBlock Text="{TemplateBinding local:Ui.Support}" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,1,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </local:Surface>
+                    <!-- The second line says why it can't be used, so that one stays readable. -->
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Mark" Property="Opacity" Value="0.38" />
+                            <Setter TargetName="Words" Property="Opacity" Value="0.5" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

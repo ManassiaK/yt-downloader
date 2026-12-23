@@ -66,7 +66,7 @@ public partial class MainWindow
             if (job.Subtitles is not null) _lookUps.Count(); // These are asked for apart from the video.
             if (job.Aired is { } aired)
             {
-                var result = await new LiveSectionDownloader(ToolsWithSignIn!, Http)
+                var result = await new LiveSectionDownloader(_tools!, Http)
                     .RunAsync(job.Url, job.Title, job.Quality, aired, job.Folder, progress, token);
                 item.OutputPath = result.Path;
                 note = result.Note;

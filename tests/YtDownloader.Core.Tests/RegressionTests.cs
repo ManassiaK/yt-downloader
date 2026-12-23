@@ -24,28 +24,19 @@ public sealed class RegressionTests : IDisposable
         new("x", "t", null, duration, live, "https://x", null, [], formats);
 
     [Fact]
-    public void A_video_that_needs_a_sign_in_says_so()
+    public void A_video_that_needs_an_account_says_so()
     {
         const string hint = " Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp";
         const string age = "ERROR: [youtube] abc: Sign in to confirm your age. This video may be inappropriate for some users." + hint;
-        Assert.StartsWith("This video is age-restricted. Choose your sign-in", ErrorText.Friendly(age));
-        Assert.Contains("didn't accept", ErrorText.Friendly(age, "firefox"));
-        Assert.StartsWith("This video is private.", ErrorText.Friendly("ERROR: [youtube] abc: Private video. If the owner of this video has granted you access, please sign in." + hint));
+        Assert.StartsWith("This video is age-restricted. To download it, turn on Firefox sign-in", ErrorText.Friendly(age));
+        // Who has done that already isn't told to do it again.
+        Assert.Contains("didn't accept the sign-in", ErrorText.Friendly(age, signedIn: true));
+        Assert.DoesNotContain("turn on", ErrorText.Friendly(age, signedIn: true));
+        Assert.StartsWith("This video is only for members", ErrorText.Friendly("ERROR: [youtube] abc: Join this channel to get access to members-only content like this video, and other exclusive perks."));
+        Assert.StartsWith("This video is private", ErrorText.Friendly("ERROR: [youtube] abc: Private video. If the owner of this video has granted you access, please sign in." + hint));
         Assert.StartsWith("YouTube is checking for bots.", ErrorText.Friendly("ERROR: [youtube] abc: Sign in to confirm you’re not a bot." + hint));
         Assert.Equal("Please log in.", ErrorText.Friendly("ERROR: [youtube] abc: Please log in." + hint));
         Assert.Equal("This video is unavailable", ErrorText.Friendly("ERROR: [youtube] FzLpP9n7YqA: This video is unavailable"));
-    }
-
-    [Fact]
-    public void A_sign_in_that_cannot_be_read_says_what_to_try()
-    {
-        var chrome = ErrorText.Friendly("ERROR: Failed to decrypt with DPAPI. See  https://github.com/yt-dlp/yt-dlp/issues/10927  for more info", "chrome");
-        Assert.Contains("Chrome", chrome);
-        Assert.Contains("use Firefox", chrome);
-        Assert.DoesNotContain("Windows", ErrorText.Friendly("ERROR: could not find firefox cookies database in 'C:/x'", "firefox"));
-        Assert.Contains("Netscape", ErrorText.Friendly("ERROR: 'C:/x.txt' does not look like a Netscape format cookies file", "C:/x.txt"));
-        // The app's own message isn't rewritten.
-        Assert.Equal("Your cookies file is missing. Pick it again under Sign in.", ErrorText.Friendly("Your cookies file is missing. Pick it again under Sign in.", "C:/x.txt"));
     }
 
     [Fact]
@@ -118,24 +109,6 @@ public sealed class RegressionTests : IDisposable
         Assert.True(Directory.Exists(running.FullName));
         Assert.Equal([".partial-recording", ".partial-unmarked", "My video"],
             Directory.GetDirectories(_dir).Where(d => d != running.FullName).Select(d => Path.GetFileName(d)).Order(StringComparer.Ordinal));
-    }
-
-    [Fact]
-    public void The_users_cookies_file_is_only_read()
-    {
-        var mine = Write("mine.txt", "# my own note");
-        var copies = Path.Combine(_dir, "copies");
-        using (var copy = CookiesCopy.Create(mine, copies))
-        {
-            Assert.Equal("# my own note", File.ReadAllText(copy.FullName));
-            File.WriteAllText(copy.FullName, "rewritten by yt-dlp");
-        }
-        Assert.Equal("# my own note", File.ReadAllText(mine));
-        Assert.Empty(Directory.GetFiles(copies));
-
-        var missing = Path.Combine(_dir, "missing.txt");
-        Assert.Throws<ToolException>(() => CookiesCopy.Create(missing, copies));
-        Assert.False(File.Exists(missing));
     }
 
     [Fact]

@@ -32,7 +32,7 @@ What it looks like is in `src/YtDownloader.App/Look`:
 
 - `Light.xaml`, `Dark.xaml` and `Contrast.xaml` (for high contrast in Windows) hold the same colours by the same names. `Theme` swaps them while the app runs, so they are always `DynamicResource`, also in code (`SetResourceReference`).
 - `Controls.xaml` has the style of every control. WPF's own theme isn't used, so a kind of control that isn't in there yet looks like Windows 7.
-- `Surface` draws what can be pressed, `Marks.cs` switches, ticks, dots and slider handles, `Drawings.cs` the icons, the progress line (flat on purpose: Google's wavy one wasn't liked), the range line and the shape that shows loading. `Opening.cs` has what unfolds (menus, tips, the sign-in card) and what makes room for itself. `Ui` has the attached properties.
+- `Surface` draws what can be pressed, `Marks.cs` switches, ticks, dots and slider handles, `Drawings.cs` the icons, the progress line (flat on purpose: Google's wavy one wasn't liked), the range line and the shape that shows loading. `Opening.cs` has what unfolds (menus, tips, the offer of a new version) and what makes room for itself. `Ui` has the attached properties.
 - Everything that moves goes through `Motion`, which has Google's own springs and curves and does nothing gradually when Windows' animations are off. The numbers are from Jetpack Compose and material-web, so look there before changing one. Buttons never swing past their shape, rows and switches do.
 - Act on `Checked` and not on `Click` for something that is chosen: a screen reader chooses it without a click. The second line of a choice is its help text.
 - While a button is held down the pointer counts as being on the button and not on what is in it, so `Surface` gets that from the button (`IsLit`). A popup stands where its outermost part is, so that part must not be the one that is scaled.
@@ -52,6 +52,7 @@ The landing page is `docs/index.html`, in one file, and is live a minute after a
 
 - Never call YouTube from a test. Real runs by hand must be few: they can get this PC's connection blocked.
 - The connection counts, pace and waits in `PieceFile`, `FragmentStream`, `VideoServer` and `LookUpPace` were measured against YouTube, and the comments there say how. Don't raise them without measuring again.
+- The only sign-in is the one from Firefox, in the menu at the top right, and it is meant to stay out of sight. Chrome and its relatives lock and encrypt their cookies, so offering those only led to downloads that failed.
 - New stream addresses are refused for some seconds, until yt-dlp's `available_at`. `StreamSources.Renewing` waits for that.
 - WebM fragments don't say how long they are, so their times are read from their packets.
 - Files have CRLF line endings. Scripted edits have to keep them.

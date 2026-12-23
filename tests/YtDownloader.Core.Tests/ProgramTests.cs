@@ -75,38 +75,32 @@ public sealed class ProgramTests : IDisposable
         Assert.Equal("ERROR: [youtube] abc: Private video", (await Assert.ThrowsAsync<ToolException>(() => new YtDlpClient(yt.Tools).ProbeAsync("https://x"))).Message);
     }
 
-    [Fact]
-    public async Task Yt_dlp_never_gets_the_users_own_cookies_file()
+    [Theory]
+    [InlineData("roaming/Mozilla/Firefox/Profiles")]
+    [InlineData("local/Packages/Mozilla.Firefox_n80bbvh6b1yt2/LocalCache/Roaming/Mozilla/Firefox/Profiles")]
+    public void Firefox_can_be_used_once_it_has_cookies(string profiles)
     {
-        var mine = Path.Combine(_dir, "mine.txt");
-        File.WriteAllText(mine, "secret");
-        var copies = Path.Combine(_dir, "copies");
-        var yt = new Scenario(Path.Combine(_dir, "yt-dlp"));
-        yt.Answer("video", "{}");
-        var tools = yt.Tools with { SignInChoice = mine };
-        await YtDlpRunner.RunAsync(tools, [.. tools.YtDlpBase, "-J", "https://x"], copies, null, CancellationToken.None);
-
-        var asked = yt.ArgumentsOf("video");
-        Assert.DoesNotContain(mine, asked);
-        Assert.Equal(copies, Path.GetDirectoryName(asked[Array.IndexOf(asked, "--cookies") + 1]));
-        // The copy holds a sign-in, so it doesn't stay.
-        Assert.Empty(Directory.GetFiles(copies));
-        Assert.Equal("secret", File.ReadAllText(mine));
+        string roaming = Path.Combine(_dir, "roaming"), local = Path.Combine(_dir, "local");
+        Assert.False(Firefox.HasCookies(roaming, local));
+        // Installed, but never opened.
+        var profile = Directory.CreateDirectory(Path.Combine(_dir, profiles, "abc.default-release")).FullName;
+        Assert.False(Firefox.HasCookies(roaming, local));
+        File.WriteAllText(Path.Combine(profile, "cookies.sqlite"), "");
+        Assert.True(Firefox.HasCookies(roaming, local));
     }
 
     [Fact]
-    public void Copies_of_the_sign_in_that_a_crash_left_are_deleted()
+    public void A_sign_in_that_an_older_version_left_is_deleted()
     {
-        var mine = Path.Combine(_dir, "mine.txt");
-        File.WriteAllText(mine, "secret");
-        string old = Path.Combine(_dir, "cookies-old.txt"), recent = Path.Combine(_dir, "cookies-recent.txt");
-        File.WriteAllText(old, "");
-        File.WriteAllText(recent, "");
-        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-2));
-        CookiesCopy.Create(mine, _dir).Dispose();
-        Assert.False(File.Exists(old));
-        // Another download may be using this one.
-        Assert.True(File.Exists(recent));
+        var left = Directory.CreateDirectory(Path.Combine(_dir, "sign-in")).FullName;
+        File.WriteAllText(Path.Combine(left, "cookies-1.txt"), "secret");
+        var settings = Path.Combine(_dir, "settings.json");
+        File.WriteAllText(settings, "{}");
+        AppSettings.DeleteOldSignIn(_dir);
+        Assert.False(Directory.Exists(left));
+        Assert.True(File.Exists(settings));
+        // Most PCs have none.
+        AppSettings.DeleteOldSignIn(_dir);
     }
 
     [Theory]
